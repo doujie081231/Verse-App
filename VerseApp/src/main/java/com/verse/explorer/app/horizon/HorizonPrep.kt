@@ -103,8 +103,31 @@ object HorizonPrep {
         }.getOrDefault(false)
     }
 
+    /**
+     * 派生包是否可用：必须是含 `horizon-resources.json` 与 `facts.json` 的 zip。
+     *
+     * 只看「文件存在且非空」会踩坑：早期版本在手机上自建过一份只有 registries/commands/items
+     * 的包，它会一直躺在这儿被当成可用，引擎解包后报
+     * "The derived pack lacks horizon-resources.json or facts.json"。
+     */
+    fun isValidDerivedPack(file: File): Boolean = runCatching {
+        if (!file.isFile || file.length() == 0L) return false
+        java.util.zip.ZipFile(file).use { zip ->
+            var res = false
+            var facts = false
+            val it = zip.entries()
+            while (it.hasMoreElements()) {
+                val name = it.nextElement().name
+                if (name == "horizon-resources.json" || name.endsWith("/horizon-resources.json")) res = true
+                if (name == "facts.json" || name.endsWith("/facts.json")) facts = true
+                if (res && facts) break
+            }
+            res && facts
+        }
+    }.getOrDefault(false)
+
     /** 派生包已就绪（引擎 nativeStart 会用它） */
-    fun hasDerivedPack(context: Context): Boolean = derivedZip(context).isFile
+    fun hasDerivedPack(context: Context): Boolean = isValidDerivedPack(derivedZip(context))
 
     /**
      * 引擎侧是否已准备完毕（游戏文件齐了）。
@@ -135,9 +158,17 @@ object HorizonPrep {
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val zip = derivedZip(context)
-            if (zip.isFile && zip.length() > 0) {
-                onProgress(Progress(Stage.PACK, "派生包已就绪（${zip.length() / 1048576}MB）", 1f))
-                return@runCatching zip
+            if (zip.isFile) {
+                if (isValidDerivedPack(zip)) {
+                    onProgress(Progress(Stage.PACK, "派生包已就绪（${zip.length() / 1048576}MB）", 1f))
+                    return@runCatching zip
+                }
+                // 旧的/残缺的包必须先删，否则引擎每次都会拿它解包然后报缺文件
+                HorizonPrepLog.append(
+                    context,
+                    "旧派生包不完整（${zip.length()} B，缺 horizon-resources.json 或 facts.json），删除后重新获取"
+                )
+                zip.delete()
             }
 
             val remote = remoteDerivedUrl(context)
@@ -159,6 +190,13 @@ object HorizonPrep {
                 )
             }
             HorizonPrepLog.append(context, "派生包下载完成 size=${zip.length()}")
+            if (!isValidDerivedPack(zip)) {
+                zip.delete()
+                error(
+                    "下载到的派生包不完整（缺 horizon-resources.json 或 facts.json），" +
+                        "可能是加速通道返回了错误页面。请重试，或点下方「导入」选择本地 zip"
+                )
+            }
             onProgress(Progress(Stage.PACK, "派生包已就绪（${zip.length() / 1048576}MB）", 1f))
             zip
         }
