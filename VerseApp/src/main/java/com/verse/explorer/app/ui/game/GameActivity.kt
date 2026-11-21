@@ -799,6 +799,23 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
         return true
     }
 
+    /**
+     * 外接键盘事件在进入视图层级之前接管（与 FCL 的 JVMActivity.dispatchKeyEvent 同构）。
+     *
+     * 为什么不能只靠 onKeyDown：游戏容器里有可聚焦的 Compose 浮层与 TouchCharInput，
+     * Android 会先问聚焦视图，ESC / F1-F12 / Shift 这些键会被它们消费掉，onKeyDown 收不到；
+     * dispatchKeyEvent 是唯一能保证「先拿到」的位置。
+     * 软键盘事件与返回键仍走原有链路，输入法弹出时（touchCharInput 可用）不拦截。
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val soft = (event.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD) ==
+            android.view.KeyEvent.FLAG_SOFT_KEYBOARD
+        if (!soft && event.keyCode != android.view.KeyEvent.KEYCODE_BACK && touchCharInput?.isEnabled != true) {
+            if (inputHandler.handleHardwareKeyEvent(event)) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         if (event != null && consumeGamepadKey(event)) return true
         if (inputHandler.onKeyDown(keyCode, event)) return true

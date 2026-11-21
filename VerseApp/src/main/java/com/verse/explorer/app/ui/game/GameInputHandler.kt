@@ -636,6 +636,63 @@ class GameInputHandler(
         }
     }
 
+    // 物理键诊断：只记前 40 个事件，够定位又不会刷爆 launch.log
+    private var hardwareKeyLogCount = 0
+
+    /**
+     * 物理键盘事件（与 FCL 的 `FCLInput.handleKeyEvent` 同构）。
+     *
+     * 两处必须和 FCL 保持一致，缺一就是真机上的怪问题：
+    1. **下发前同步修饰键状态**：`CallbackBridge.setModifiers(glfwKey, press)`。
+        漏掉它 `getCurrentMods()` 永远返回 0，于是 Shift / Ctrl / Alt 作为修饰键
+        （潜行、疾跑、Shift+点击）在游戏里全部失效 —— 这就是反馈里「Shift 键用不了」。
+    2. **音量键放行、软键盘事件交回视图、被取消的 UP 直接丢弃**，避免把系统键和
+        输入法吃掉。
+     *
+     * 事件由 `GameActivity.dispatchKeyEvent` 在进入视图层级前送进来：游戏容器里有
+     * 可聚焦的 Compose 浮层与输入框，ESC、F1-F12 这类键会被它们先消费，`onKeyDown` 收不到。
+     */
+    fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        if (keyCode == KeyEvent.KEYCODE_UNKNOWN) return false
+        if (event.action == KeyEvent.ACTION_MULTIPLE) return true
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        // 输入法/软键盘产生的事件交给视图，不进游戏
+        if ((event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) == KeyEvent.FLAG_SOFT_KEYBOARD) return false
+        // 取消的抬起（如被上层拦截）没有对应的按下，转发会让游戏卡键
+        if (event.action == KeyEvent.ACTION_UP && (event.flags and KeyEvent.FLAG_CANCELED) != 0) return true
+        // 部分 ROM 把鼠标右键转成 BACK：按右键处理（与 FCL 同一兜底）
+        if (keyCode == KeyEvent.KEYCODE_BACK && isMouseSource(event)) {
+            sendKeyEvent(MOUSE_RIGHT, event.action == KeyEvent.ACTION_DOWN)
+            return true
+        }
+
+        val targets = resolveTargetKeys(keyCode)
+        if (targets.isEmpty()) return false
+        val bridge = bridgeProvider() ?: return false
+        val press = event.action == KeyEvent.ACTION_DOWN
+        // 字符只在「非抓取态」（游戏里弹出输入框）跟随按下事件下发，抓取态只发按键
+        val keyChar = if (!isGrabbing) event.unicodeChar else 0
+        targets.forEachIndexed { index, glfwKey ->
+            // FCL 顺序：先更新修饰键状态，再下发按键，getCurrentMods() 才带 SHIFT/CTRL/ALT
+            CallbackBridge.setModifiers(glfwKey, press)
+            bridge.pushEventKey(glfwKey, if (index == 0) keyChar else 0, press)
+        }
+        logHardwareKey(event, targets.first(), press)
+        return true
+    }
+
+    private fun logHardwareKey(event: KeyEvent, glfwKey: Int, press: Boolean) {
+        if (hardwareKeyLogCount >= 40) return
+        hardwareKeyLogCount++
+        VerseLogger.info(
+            "物理键 key=${event.keyCode} -> GLFW $glfwKey, ${if (press) "DOWN" else "UP"}, " +
+                "scan=${event.scanCode}, flags=${event.flags}, src=${event.source}, " +
+                "mods=${CallbackBridge.getCurrentMods()}",
+            "KeyIn"
+        )
+    }
+
     fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val bridge = bridgeProvider() ?: return false
         if (isMouseSource(event)) {
