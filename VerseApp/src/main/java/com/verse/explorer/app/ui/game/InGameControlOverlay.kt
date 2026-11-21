@@ -1477,6 +1477,8 @@ class InGameControlOverlay(
             val bmp = textureBitmap ?: return null
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: return null
             if (!dir.exists()) dir.mkdirs()
+            // 截图目录自己也要标记，否则在会索引 Android/data 的 ROM 上仍会进相册
+            runCatching { File(dir, ".nomedia").createNewFile() }
             val file = File(dir, "verse_screenshot_${System.currentTimeMillis()}.png")
             return try {
                 FileOutputStream(file).use { out ->

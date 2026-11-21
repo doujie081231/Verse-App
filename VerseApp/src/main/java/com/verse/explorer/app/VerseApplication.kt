@@ -98,6 +98,8 @@ class VerseApplication : Application(), ImageLoaderFactory {
         SettingsRepository.init(this)
         // Rust 版（Horizon）游戏语言默认中文：写 options.txt 的 lang 键，每个版本对齐一次
         runCatching { com.verse.explorer.app.horizon.HorizonLocale.ensureChinese(this) }
+        // 游戏/启动器写在存储里的图片（纹理、皮肤、截图）不要进系统相册：给相关根目录放 .nomedia
+        runCatching { com.verse.explorer.app.util.MediaHygiene.ensure(this) }
         // 下载诊断日志（模组/版本/加载器/整合包）挂载 download.log
         com.verse.explorer.core.log.DownloadLog.init(this)
         database = Room.databaseBuilder(this, AppDatabase::class.java, "verse_explorer.db")

@@ -102,6 +102,7 @@ private fun HorizonPrepScreen(onFinished: () -> Unit) {
             running = false
             HorizonPrep.markInstalled(context, true)
             HorizonPrep.ensureLangPack(context)
+            runCatching { com.verse.explorer.app.util.MediaHygiene.ensure(context) }
             runCatching { HorizonLauncher.startGame(context) }
             onFinished()
         }
