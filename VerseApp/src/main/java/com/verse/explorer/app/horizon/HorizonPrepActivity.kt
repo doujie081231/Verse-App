@@ -101,6 +101,8 @@ private fun HorizonPrepScreen(onFinished: () -> Unit) {
             }
             running = false
             HorizonPrep.markInstalled(context, true)
+            // 准备跑完游戏目录才齐，这里再确认一次语言（幂等）
+            runCatching { HorizonLocale.ensureChinese(context) }
             runCatching { HorizonLauncher.startGame(context) }
             onFinished()
         }
