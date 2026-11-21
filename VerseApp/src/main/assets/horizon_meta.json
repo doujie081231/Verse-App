@@ -8,6 +8,6 @@
   "abi": "arm64-v8a",
   "shellPackage": "dev.horizonlab.horizon",
   "apkSize": 65624188,
-  "derivedUrl": "",
+  "derivedUrl": "https://github.com/doujie081231/Verse-App/releases/download/derived-4bd82ed45b72/horizon-derived.zip",
   "derivedUrlNote": "填 .github/workflows/horizon-derived.yml 产出的 release 资产地址；留空则只能手动导入 zip"
 }
