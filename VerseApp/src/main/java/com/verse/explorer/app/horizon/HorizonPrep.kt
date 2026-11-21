@@ -32,8 +32,16 @@ object HorizonPrep {
     private const val MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
     private const val TARGET_VERSION = "26.3"
 
-    /** 仅用于下载派生包的传输加速前缀（内容仍来自 GitHub release 原始资产） */
-    private val MIRRORS = listOf("https://gh-proxy.com/", "https://ghproxy.net/")
+    /**
+     * GitHub 资产的加速前缀（仅用于兜底；主地址已改走官网静态托管，国内直连）。
+     * 内容仍是 GitHub release 的原始文件，前缀只是传输通道。
+     */
+    private val MIRRORS = listOf(
+        "https://ghfast.top/",
+        "https://gh-proxy.com/",
+        "https://ghproxy.net/",
+        "https://ghproxy.cc/",
+    )
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -171,25 +179,33 @@ object HorizonPrep {
                 zip.delete()
             }
 
-            val remote = remoteDerivedUrl(context)
-            if (remote.isNullOrBlank()) {
+            val candidates = derivedCandidates(context)
+            if (candidates.isEmpty()) {
                 HorizonPrepLog.append(context, "没有配置派生包下载地址")
                 error("缺少派生包：请点下方「导入」选择 horizon-derived.zip")
             }
 
-            HorizonPrepLog.append(context, "从官网下载派生包: $remote")
+            HorizonPrepLog.append(context, "派生包通道: ${candidates.first()}")
             onProgress(Progress(Stage.SERVER_JAR, "下载派生包…", 0f))
-            downloadTo(remote, zip) { done, total ->
-                val fraction = if (total > 0) done.toFloat() / total else 0f
-                onProgress(
-                    Progress(
-                        Stage.SERVER_JAR,
-                        "下载派生包 ${done / 1048576} / ${if (total > 0) total / 1048576 else 0} MB",
-                        fraction
+            try {
+                downloadTo(candidates, zip) { done, total ->
+                    val fraction = if (total > 0) done.toFloat() / total else 0f
+                    onProgress(
+                        Progress(
+                            Stage.SERVER_JAR,
+                            "下载派生包 ${done / 1048576} / ${if (total > 0) total / 1048576 else 0} MB",
+                            fraction
+                        )
                     )
-                )
+                }
+                HorizonPrepLog.append(context, "派生包下载完成 size=${zip.length()}")
+            } catch (t: Throwable) {
+                // 所有通道都失败：用随包内置的那份（与内置引擎同一次收编，版本必然匹配）
+                HorizonPrepLog.append(context, "全部通道失败（${t.message}），改用随包内置派生包")
+                onProgress(Progress(Stage.PACK, "使用随包内置派生数据…", 0.5f))
+                copyBundledDerivedPack(context, zip)
+                HorizonPrepLog.append(context, "内置派生包 size=${zip.length()}")
             }
-            HorizonPrepLog.append(context, "派生包下载完成 size=${zip.length()}")
             if (!isValidDerivedPack(zip)) {
                 zip.delete()
                 error(
@@ -202,18 +218,40 @@ object HorizonPrep {
         }
     }
 
-    /** 派生包下载地址来自随包元数据；为空则只能手动导入 */
-    private fun remoteDerivedUrl(context: Context): String? =
-        runCatching { HorizonLauncher.readMeta(context)?.derivedUrl }.getOrNull()
+    /** 随包内置的派生数据（4MB，与内置引擎同版本收编），断网时也能把流程走完 */
+    private fun copyBundledDerivedPack(context: Context, dest: File) {
+        val bytes = context.assets.open("horizon/horizon-derived.zip").use { it.readBytes() }
+        dest.parentFile?.mkdirs()
+        if (dest.isFile) dest.delete()
+        dest.writeBytes(bytes)
+    }
 
-    private fun downloadTo(url: String, dest: File, onProgress: (Long, Long) -> Unit) {
+    /**
+     * 派生包的下载通道，按「快 → 慢」排序：
+     * 1. 官网静态地址（国内直连，实测 4MB 约 0.5 秒）
+     * 2. GitHub 原始资产（弱网常失败，但作为权威来源保留）
+     * 3. GitHub 资产 + 公共加速前缀（前面几条全挂时的兜底）
+     */
+    private fun derivedCandidates(context: Context): List<String> {
+        val meta = runCatching { HorizonLauncher.readMeta(context) }.getOrNull()
+        val primary = meta?.derivedUrl?.trim().orEmpty()
+        val fallback = meta?.derivedUrlFallback?.trim().orEmpty()
+        return buildList {
+            if (primary.isNotEmpty()) add(primary)
+            if (fallback.isNotEmpty()) {
+                add(fallback)
+                MIRRORS.forEach { prefix -> add(prefix + fallback) }
+            }
+            // 主地址就是 GitHub 且没配 fallback 时，至少用镜像兜一下
+            if (fallback.isEmpty() && primary.startsWith("https://github.com/")) {
+                MIRRORS.forEach { prefix -> add(prefix + primary) }
+            }
+        }.distinct()
+    }
+
+    private fun downloadTo(candidates: List<String>, dest: File, onProgress: (Long, Long) -> Unit) {
         dest.parentFile?.mkdirs()
         val tmp = File(dest.parentFile, "${dest.name}.part")
-        // 直连优先；失败后依次尝试公共加速前缀（只是传输通道，文件本身仍来自 GitHub 原始地址）
-        val candidates = buildList {
-            add(url)
-            MIRRORS.forEach { prefix -> if (!url.startsWith(prefix)) add(prefix + url) }
-        }
         var lastError: Throwable? = null
         for ((index, candidate) in candidates.withIndex()) {
             for (attempt in 1..2) {
@@ -228,7 +266,7 @@ object HorizonPrep {
                     lastError = t
                     HorizonPrepLog.append("失败(${t.javaClass.simpleName}): ${t.message}")
                     runCatching { tmp.delete() }
-                    Thread.sleep(800L * attempt)
+                    Thread.sleep(400L * attempt)
                 }
             }
         }
@@ -236,7 +274,12 @@ object HorizonPrep {
     }
 
     private fun fetchTo(url: String, dest: File, onProgress: (Long, Long) -> Unit) {
-        val request = Request.Builder().url(url).build()
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "VerseLauncher/Android")
+            // 不要压缩：zip 本身已压缩，解码只会多耗 CPU
+            .header("Accept-Encoding", "identity")
+            .build()
         downloadClient.newCall(request).execute().use { resp ->
             check(resp.isSuccessful) { "HTTP ${resp.code}" }
             val body = resp.body ?: error("空响应")
@@ -245,13 +288,13 @@ object HorizonPrep {
             var last = 0L
             body.byteStream().use { input ->
                 dest.outputStream().use { output ->
-                    val buffer = ByteArray(128 * 1024)
+                    val buffer = ByteArray(256 * 1024)
                     while (true) {
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         done += read
-                        if (done - last >= 512 * 1024) {
+                        if (done - last >= 1024 * 1024) {
                             last = done
                             onProgress(done, total)
                         }

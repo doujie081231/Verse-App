@@ -29,8 +29,10 @@ object HorizonLauncher {
         val abi: String = "arm64-v8a",
         val shellPackage: String = "dev.horizonlab.horizon",
         val apkSize: Long = 0,
-        /** 派生包下载地址（官网托管）；为空时只能手动导入 */
-        val derivedUrl: String = ""
+        /** 派生包下载地址（官网静态托管，国内直连）；为空时只能手动导入 */
+        val derivedUrl: String = "",
+        /** GitHub 原始资产地址：主地址不可用时经镜像兜底 */
+        val derivedUrlFallback: String = ""
     )
 
     fun readMeta(context: Context): HorizonMeta? = runCatching {
