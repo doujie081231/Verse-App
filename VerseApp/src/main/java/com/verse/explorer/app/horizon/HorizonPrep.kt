@@ -32,9 +32,24 @@ object HorizonPrep {
     private const val MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
     private const val TARGET_VERSION = "26.3"
 
+    /** 仅用于下载派生包的传输加速前缀（内容仍来自 GitHub release 原始资产） */
+    private val MIRRORS = listOf("https://gh-proxy.com/", "https://ghproxy.net/")
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * 下载用客户端：强制 HTTP/1.1。
+     * GitHub 走 h2 时，弱网/代理环境下会抛 "Required SETTINGS preface not received"，
+     * 降级到 1.1 立刻正常；同时开自动重试，断流能自愈。
+     */
+    private val downloadClient = OkHttpClient.Builder()
+        .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     /** Horizon 的游戏家目录（已与启动器其它数据隔离） */
@@ -119,22 +134,49 @@ object HorizonPrep {
     private fun downloadTo(url: String, dest: File, onProgress: (Long, Long) -> Unit) {
         dest.parentFile?.mkdirs()
         val tmp = File(dest.parentFile, "${dest.name}.part")
+        // 直连优先；失败后依次尝试公共加速前缀（只是传输通道，文件本身仍来自 GitHub 原始地址）
+        val candidates = buildList {
+            add(url)
+            MIRRORS.forEach { prefix -> if (!url.startsWith(prefix)) add(prefix + url) }
+        }
+        var lastError: Throwable? = null
+        for ((index, candidate) in candidates.withIndex()) {
+            for (attempt in 1..2) {
+                try {
+                    HorizonPrepLog.append("下载尝试 ${index + 1}.$attempt: ${candidate.take(60)}…")
+                    fetchTo(candidate, tmp, onProgress)
+                    if (dest.exists()) dest.delete()
+                    tmp.renameTo(dest)
+                    HorizonPrepLog.append("下载成功: ${dest.length()} B")
+                    return
+                } catch (t: Throwable) {
+                    lastError = t
+                    HorizonPrepLog.append("失败(${t.javaClass.simpleName}): ${t.message}")
+                    runCatching { tmp.delete() }
+                    Thread.sleep(800L * attempt)
+                }
+            }
+        }
+        throw IllegalStateException("下载失败（已尝试 ${candidates.size} 个通道）：${lastError?.message}", lastError)
+    }
+
+    private fun fetchTo(url: String, dest: File, onProgress: (Long, Long) -> Unit) {
         val request = Request.Builder().url(url).build()
-        client.newCall(request).execute().use { resp ->
+        downloadClient.newCall(request).execute().use { resp ->
             check(resp.isSuccessful) { "HTTP ${resp.code}" }
             val body = resp.body ?: error("空响应")
             val total = body.contentLength()
             var done = 0L
             var last = 0L
             body.byteStream().use { input ->
-                tmp.outputStream().use { output ->
+                dest.outputStream().use { output ->
                     val buffer = ByteArray(128 * 1024)
                     while (true) {
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         done += read
-                        if (done - last >= 1024 * 1024) {
+                        if (done - last >= 512 * 1024) {
                             last = done
                             onProgress(done, total)
                         }
@@ -142,11 +184,7 @@ object HorizonPrep {
                     onProgress(done, total)
                 }
             }
-            if (total > 0 && tmp.length() != total) {
-                tmp.delete()
-                error("下载不完整：${tmp.length()}/$total")
-            }
-            tmp.renameTo(dest)
+            if (total > 0 && dest.length() != total) error("下载不完整：${dest.length()}/$total")
         }
     }
 
