@@ -107,7 +107,11 @@ fun CardState.CurrentVersionCardContent() {
             Spacer(Modifier.width(2.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = hub.currentVersion?.id ?: "点击选择版本",
+                    // Rust 版内部 id 是 horizon-rust-26.3，主页显示成「26.3」才和版本页一致
+                    text = hub.currentVersion?.let {
+                        if (com.verse.explorer.app.horizon.HorizonLauncher.isHorizonVersion(it.id)) "26.3"
+                        else it.id
+                    } ?: "点击选择版本",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = LocalCellTextPrimary.current,

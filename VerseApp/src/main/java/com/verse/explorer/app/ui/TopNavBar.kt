@@ -1,5 +1,6 @@
 package com.verse.explorer.app.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,9 +48,16 @@ internal fun TopNavBar(
 ) {
     val density = LocalDensity.current
     var barSize by remember { mutableStateOf(IntSize.Zero) }
+    // 收起态：只留当前页面对应的那一个入口。点一次切换页面即收起，
+    // 再点这个入口就展开回整条 —— 入口变多后不必常年占掉半屏宽度。
+    var collapsed by remember { mutableStateOf(false) }
+    val activeItem = items.firstOrNull { it.screen != null && it.screen.route == currentRoute }
+    // active 为空（当前在版本设置这类子页面）时保持展开，否则会剩一条空白导航
+    val visibleItems = if (collapsed && activeItem != null) listOf(activeItem) else items
 
     Row(
         modifier = modifier
+            .animateContentSize()
             .onSizeChanged {
                 barSize = it
                 // 选中项展开文字后宽度会变，标题行按实测宽度让位才不会被挡住
@@ -62,7 +70,7 @@ internal fun TopNavBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        items.forEach { item ->
+        visibleItems.forEach { item ->
             val screen = item.screen
             val active = screen != null && screen.route == currentRoute
             NavPillItem(
@@ -70,7 +78,17 @@ internal fun TopNavBar(
                 label = item.label,
                 active = active,
                 showLabel = active,
-                onClick = { screen?.let(onSelect) }
+                onClick = {
+                    when {
+                        // 收起态下点当前这一项：展开
+                        collapsed && active -> collapsed = false
+                        // 其它情况：切页面并收起，只留新页面对应的入口
+                        else -> {
+                            collapsed = true
+                            screen?.let(onSelect)
+                        }
+                    }
+                }
             )
         }
     }

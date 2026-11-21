@@ -104,8 +104,14 @@ fun HomeScreen(
             try {
                 val vm = VersionManager(GameConfig.getGameDir(context))
                 val versions = withContext(Dispatchers.IO) { vm.getLocalVersions() }
-                // 主页版本选择器追加 Rust 版条目：引擎内置 APK，不走 Java 启动链
-                localVersions = versions + HorizonLauncher.syntheticVersion()
+                // 主页版本选择器追加 Rust 版条目：只有准备好（引擎文件齐了）才出现，
+                // 否则列表里会多出一条点进去又要下载的「假已安装」。
+                // 判定是纯文件检查（HorizonPrep.isEngineReady），不加载引擎 so。
+                localVersions = if (com.verse.explorer.app.horizon.HorizonPrep.isInstalled(context)) {
+                    versions + HorizonLauncher.syntheticVersion()
+                } else {
+                    versions
+                }
                 // 从版本管理页返回后,重新读取最后选中版本
                 if (route == Screen.Home.route) {
                     selectedVersionId = settingsLastVersion() ?: selectedVersionId

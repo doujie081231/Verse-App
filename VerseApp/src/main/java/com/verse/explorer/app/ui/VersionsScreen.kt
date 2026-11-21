@@ -59,6 +59,18 @@ fun VersionsScreen(
     val localVersions by viewModel.localVersions.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    // 「已安装」页签里的 Rust 版条目：准备流程在别的 Activity 跑完，回到前台必须重算
+    var horizonInstalled by remember { mutableStateOf(com.verse.explorer.app.horizon.HorizonPrep.isInstalled(context)) }
+    val horizonLifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(horizonLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                horizonInstalled = com.verse.explorer.app.horizon.HorizonPrep.isInstalled(context)
+            }
+        }
+        horizonLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { horizonLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var showDeleteConfirm by remember { mutableStateOf<String?>(null) }
 
     val tabs = listOf("正式版", "快照版", "愚人节版", "远古版", "已安装", HorizonCatalog.TAB_LABEL)
@@ -69,7 +81,10 @@ fun VersionsScreen(
         2 -> specialVersions
         3 -> oldVersions
         // 内部 datagen 版本不对外展示（它是生成派生数据的一次性 Java 辅助）
-        4 -> localVersions.filterNot { it.id == HorizonDatagenVersion.VERSION_ID }
+        4 -> buildList {
+            addAll(localVersions.filterNot { it.id == HorizonDatagenVersion.VERSION_ID })
+            if (horizonInstalled) add(com.verse.explorer.app.horizon.HorizonLauncher.syntheticVersion())
+        }
         else -> emptyList()
     }
 
@@ -187,7 +202,10 @@ fun VersionsScreen(
                                 version = version,
                                 isInInstalledTab = selectedTab == 4,
                                 onClick = {
-                                    if (selectedTab == 4) {
+                                    if (com.verse.explorer.app.horizon.HorizonLauncher.isHorizonVersion(version.id)) {
+                                        // Rust 版没有 Java 版设置项，直接落到「Rust 版」页签
+                                        navController.navigate(Screen.Resources.route)
+                                    } else if (selectedTab == 4) {
                                         navController.navigate("version_settings/${version.id}")
                                     } else {
                                         navController.navigate("version_detail/${version.id}?type=${version.type.name.lowercase()}&url=${java.net.URLEncoder.encode(version.url, "UTF-8")}")
@@ -256,7 +274,8 @@ private fun VersionItem(
         com.verse.explorer.app.ui.components.AssetIconCache.get(context, iconAssetPath)
     }
 
-    val typeBadgeColor = when (version.type) {
+    val isHorizon = com.verse.explorer.app.horizon.HorizonLauncher.isHorizonVersion(version.id)
+    val typeBadgeColor = if (isHorizon) VerseColors.PcOrange else when (version.type) {
         VersionType.SPECIAL -> VerseColors.PcOrange
         VersionType.SNAPSHOT -> VerseColors.PcOrange
         VersionType.OLD_ALPHA, VersionType.OLD_BETA -> VerseColors.PcPurple
@@ -303,7 +322,8 @@ private fun VersionItem(
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = version.id,
+                    // Rust 版内部 id 是 horizon-rust-26.3，列表里显示成 26.3
+                    text = if (com.verse.explorer.app.horizon.HorizonLauncher.isHorizonVersion(version.id)) "26.3" else version.id,
                     style = MaterialTheme.typography.bodyMedium,
                     color = VerseColors.PcTextPrimary,
                     fontWeight = FontWeight.Medium,
@@ -317,7 +337,7 @@ private fun VersionItem(
                         color = typeBadgeColor.copy(alpha = 0.15f)
                     ) {
                         Text(
-                            text = typeBadgeLabel,
+                            text = if (isHorizon) "Rust" else typeBadgeLabel,
                             fontSize = 9.sp,
                             color = typeBadgeColor,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
@@ -325,7 +345,7 @@ private fun VersionItem(
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = versionMetaTail(version),
+                        text = if (isHorizon) "已安装 · 原生引擎" else versionMetaTail(version),
                         style = MaterialTheme.typography.labelSmall,
                         color = VerseColors.PcTextMuted,
                         fontSize = 11.sp,

@@ -101,8 +101,19 @@ fun InstalledVersionsScreen(navController: NavHostController) {
     val viewModel = VersionsViewModel.shared(context.applicationContext as android.app.Application)
     val localVersions by viewModel.localVersions.collectAsStateWithLifecycle()
 
-    // Rust 版（引擎内置 APK）：准备完成后作为一条已安装版本出现在列表里
-    val horizonInstalled = remember { com.verse.explorer.app.horizon.HorizonPrep.isInstalled(context) }
+    // Rust 版（引擎内置 APK）：准备完成后作为一条已安装版本出现在列表里。
+    // 必须在回到前台时重算——准备流程在另一个 Activity 里跑完，本页若只 remember 一次就会一直显示旧状态
+    var horizonInstalled by remember { mutableStateOf(com.verse.explorer.app.horizon.HorizonPrep.isInstalled(context)) }
+    val horizonLifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(horizonLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                horizonInstalled = com.verse.explorer.app.horizon.HorizonPrep.isInstalled(context)
+            }
+        }
+        horizonLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { horizonLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val versionSource = remember(localVersions, horizonInstalled) {
         // horizon-datagen 是为生成派生数据造的内部版本（一次性的 Java 辅助步骤），
         // 不是玩家会启动的版本，列表里必须隐藏

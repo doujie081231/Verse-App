@@ -1,5 +1,7 @@
 package com.verse.explorer.app.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,8 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,30 +29,45 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.verse.explorer.app.horizon.HorizonLauncher
 import com.verse.explorer.app.horizon.HorizonPrep
+import com.verse.explorer.app.ui.components.AssetIconCache
 import com.verse.explorer.app.ui.components.navButtonAvoid
 import com.verse.explorer.app.ui.theme.VerseColors
 
 /**
  * 「Rust 版」页签：只放一张 26.3 的版本卡片。
  *
- * 卡片结构与版本列表一致（图标块 + 名称 + 副标题 + 右侧动作），名称后带 Rust 标签：
- * - 未安装：右侧「点击下载」→ 进入准备页（派生数据 + 游戏文件，带阶段进度）
- * - 已安装：右侧「启动」→ 直接进游戏，副标题显示内嵌引擎版本
+ * 卡片样式与下载页的版本行完全一致（36dp 方块图标 + 名称 + 标签 + 右侧动作），
+ * 这样它在版本列表里看起来就是「一个版本」，而不是另一种东西：
+ * - 未安装：右侧「下载」→ 进入准备页（派生数据 + 游戏文件，带阶段进度）
+ * - 已安装：右侧「已安装」→ 点击卡片直接进游戏
  */
 @Composable
 internal fun HorizonScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val meta = remember { HorizonLauncher.readMeta(context) }
-    // 每次进入页签重算：文件被清掉时能自愈回「未安装」
+    // 每次回到前台重算：准备页跑完回来、或文件被清掉，状态都能自愈
     var installed by remember { mutableStateOf(HorizonPrep.isInstalled(context)) }
     val engineOk = remember { HorizonLauncher.isEnginePackaged(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) installed = HorizonPrep.isInstalled(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = modifier
@@ -71,90 +90,141 @@ internal fun HorizonScreen(modifier: Modifier = Modifier) {
             )
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(VerseColors.PcBgCard)
-                .border(1.dp, VerseColors.PcBorder, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(VerseColors.PcTextPrimary),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "R",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = VerseColors.PcBgPrimary
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "26.3",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = VerseColors.PcTextPrimary
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Rust",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = VerseColors.PcBgPrimary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(VerseColors.PcTextPrimary)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = when {
-                        !engineOk -> "引擎缺失，请重新安装本版本启动器"
-                        installed -> "已安装 · 引擎 ${meta?.version ?: "?"}"
-                        else -> "Horizon 原生重写，非官方 · 首次需准备约 700MB"
-                    },
-                    fontSize = 10.sp,
-                    color = VerseColors.PcTextMuted,
-                    maxLines = 2
-                )
-            }
-
-            Spacer(Modifier.width(8.dp))
-
-            Text(
-                text = if (installed) "启动" else "点击下载",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (engineOk) VerseColors.PcBgPrimary else VerseColors.PcTextMuted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        if (engineOk) VerseColors.PcTextPrimary else VerseColors.PcBgTertiary
-                    )
-                    .clickable(enabled = engineOk) {
+        HorizonVersionCard(
+            installed = installed,
+            engineOk = engineOk,
+            engineVersion = meta?.version.orEmpty(),
+            onClick = {
+                if (engineOk) {
+                    if (installed) {
+                        HorizonLauncher.startGame(context)
+                    } else {
+                        // 未安装：进准备页（派生数据 + 700MB 游戏文件，带阶段进度）
                         HorizonLauncher.start(context)
-                        if (installed) installed = HorizonPrep.isInstalled(context)
                     }
-                    .padding(horizontal = 14.dp, vertical = 9.dp)
-            )
-        }
+                    installed = HorizonPrep.isInstalled(context)
+                }
+            }
+        )
 
         Spacer(Modifier.height(10.dp))
 
         HorizonNoticeCard()
+    }
+}
+
+/**
+ * 26.3 版本卡片：与下载页 `VersionItem` 同一套尺寸与配色。
+ *
+ * 一行布局：36dp 图标块（绿底 + 草方块）/ 名称 + Rust 标签 + 说明 / 右侧状态。
+ */
+@Composable
+private fun HorizonVersionCard(
+    installed: Boolean,
+    engineOk: Boolean,
+    engineVersion: String,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val iconBitmap = remember {
+        AssetIconCache.get(context, "icons/version_icon_grass.png")
+    }
+    val iconBg = VerseColors.PcGreen.copy(alpha = 0.15f)
+    val badgeColor = VerseColors.PcOrange
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = engineOk) { onClick() },
+        shape = RoundedCornerShape(8.dp),
+        color = VerseColors.PcBgCard,
+        border = BorderStroke(1.dp, VerseColors.PcBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp, horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                if (iconBitmap != null) {
+                    Image(
+                        bitmap = iconBitmap,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "26.3",
+                    color = VerseColors.PcTextPrimary,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(3.dp),
+                        color = badgeColor.copy(alpha = 0.15f)
+                    ) {
+                        Text(
+                            text = "Rust",
+                            fontSize = 9.sp,
+                            color = badgeColor,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            !engineOk -> "引擎缺失，请重装本版本启动器"
+                            installed -> "已安装 · 引擎 ${engineVersion.ifBlank { "?" }}"
+                            else -> "Horizon 原生重写 · 首次准备约 700MB"
+                        },
+                        color = VerseColors.PcTextMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            if (installed) {
+                Text(
+                    text = "已安装",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = VerseColors.PcTextMuted
+                )
+            } else {
+                Text(
+                    text = "下载",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (engineOk) VerseColors.PcBgPrimary else VerseColors.PcTextMuted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (engineOk) VerseColors.PcTextPrimary else VerseColors.PcBgTertiary
+                        )
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
     }
 }
 

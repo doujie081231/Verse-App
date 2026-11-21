@@ -72,16 +72,31 @@ object HorizonPrep {
     fun isMarkedInstalled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_INSTALLED, false)
 
-    /** 已安装 = 标记过且引擎文件确实就绪（文件被清掉时能自愈回到未安装） */
-    fun isInstalled(context: Context): Boolean = isMarkedInstalled(context) && isEngineReady(context)
+    /**
+     * 是否已安装（可直接启动）。
+     *
+     * 只认磁盘上的就绪标记，**不再加载引擎 so**：早先的实现调 `nativeReady()` 判断，
+     * 那是把 81MB 的引擎 so 加载进 UI 进程再问一句，既慢又有失败风险；一旦它返回 0，
+     * 界面就以为没装过，于是每次进软件点「下载」都会把 700MB 重下一遍。
+     */
+    fun isInstalled(context: Context): Boolean = isEngineReady(context)
 
     /** 派生包已就绪（引擎 nativeStart 会用它） */
     fun hasDerivedPack(context: Context): Boolean = derivedZip(context).isFile
 
-    /** 引擎侧是否已准备完毕（游戏文件齐了） */
-    fun isEngineReady(context: Context): Boolean =
-        runCatching { dev.horizonlab.horizon.SetupActivity.nativeReady(home(context).absolutePath) == 1 }
-            .getOrDefault(false)
+    /**
+     * 引擎侧是否已准备完毕（游戏文件齐了）。
+     *
+     * 与引擎 `android_setup::ready()` 的判定完全一致，纯看文件，不碰 native：
+     * `resources/horizon-resources.json` + `resources/facts.json` 都在，
+     * 且没有 `.horizon-setup-incomplete`（引擎在准备开始写、结束时最后删）。
+     */
+    fun isEngineReady(context: Context): Boolean {
+        val resources = File(home(context), "resources")
+        return File(resources, "horizon-resources.json").isFile &&
+            File(resources, "facts.json").isFile &&
+            !File(resources, ".horizon-setup-incomplete").exists()
+    }
 
     /**
      * 生成派生包。已存在则直接返回。
