@@ -81,6 +81,28 @@ object HorizonPrep {
      */
     fun isInstalled(context: Context): Boolean = isEngineReady(context)
 
+    /**
+     * 把随包的中文语言表放进引擎的资源根。
+     *
+     * 引擎的文案从 `resources/assets/<命名空间>/lang/<语言>.json` 读取，而 Mojang 的资源包里
+     * 没有 horizon 命名空间，所以中文环境下引擎自己的界面（设置、对话框、提示）仍是英文。
+     * 这里补一份 `assets/horizon/lang/zh_cn.json`（上游语言表的简体中文版），只写一次。
+     */
+    fun ensureLangPack(context: Context): Boolean {
+        val dest = File(File(File(home(context), "resources"), "assets/horizon/lang"), "zh_cn.json")
+        val bytes = runCatching {
+            context.assets.open("horizon/lang/zh_cn.json").use { it.readBytes() }
+        }.getOrNull() ?: return false
+        if (dest.isFile && dest.length() == bytes.size.toLong()) return true
+        return runCatching {
+            dest.parentFile?.mkdirs()
+            if (dest.isFile) dest.delete()
+            dest.writeBytes(bytes)
+            HorizonPrepLog.append(context, "已写入中文语言表 ${bytes.size} B")
+            true
+        }.getOrDefault(false)
+    }
+
     /** 派生包已就绪（引擎 nativeStart 会用它） */
     fun hasDerivedPack(context: Context): Boolean = derivedZip(context).isFile
 

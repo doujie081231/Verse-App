@@ -132,7 +132,7 @@ private fun HorizonVersionCard(
         AssetIconCache.get(context, "icons/version_icon_grass.png")
     }
     val iconBg = VerseColors.PcGreen.copy(alpha = 0.15f)
-    val badgeColor = VerseColors.PcOrange
+    val badgeColor = VerseColors.RustBlue
 
     Surface(
         modifier = Modifier
@@ -140,7 +140,7 @@ private fun HorizonVersionCard(
             .clickable(enabled = engineOk) { onClick() },
         shape = RoundedCornerShape(8.dp),
         color = VerseColors.PcBgCard,
-        border = BorderStroke(1.dp, VerseColors.PcBorder)
+        border = BorderStroke(1.5.dp, VerseColors.RustBlue)
     ) {
         Row(
             modifier = Modifier

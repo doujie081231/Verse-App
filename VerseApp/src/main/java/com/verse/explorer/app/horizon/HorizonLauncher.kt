@@ -48,6 +48,8 @@ object HorizonLauncher {
      * 否则先进准备页把派生数据和游戏文件备齐。
      */
     fun start(context: Context) {
+        // 引擎界面语言表：每次启动前确认一次（幂等，差量才写）
+        runCatching { HorizonPrep.ensureLangPack(context) }
         val target = if (HorizonPrep.isEngineReady(context)) {
             dev.horizonlab.horizon.SetupActivity::class.java
         } else {
@@ -58,6 +60,7 @@ object HorizonLauncher {
 
     /** 准备完成后进游戏（壳层检测到就绪会立即启动） */
     fun startGame(context: Context) {
+        runCatching { HorizonPrep.ensureLangPack(context) }
         context.startActivity(
             Intent(context, dev.horizonlab.horizon.SetupActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

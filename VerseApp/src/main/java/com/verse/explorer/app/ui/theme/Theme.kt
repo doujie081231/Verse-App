@@ -25,6 +25,8 @@ object VerseColors {
     val ForgeColor = Color(0xFFEA580C)
     val NeoForgeRed = Color(0xFFEF4444)
     val QuiltPurple = Color(0xFFA855F7)
+    /** Rust 版标识色：比照常的绿/橙更跳，用于标签与描边 */
+    val RustBlue = Color(0xFF2F80ED)
 
     // ==================== Minecraft 主题色（历史遗留，跨主题不变）====================
     val McGreen = Color(0xFF5D8C3E)

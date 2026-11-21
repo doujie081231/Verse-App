@@ -2,6 +2,7 @@ package com.verse.explorer.app.ui
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.verse.explorer.app.ui.components.LittleTextLabel
@@ -96,7 +98,11 @@ internal fun VersionItemLayout(
     /** 自定义显示名（Rust 版条目显示 26.3 而不是内部 id） */
     displayName: String? = null,
     /** 名称后的标签，如「Rust」 */
-    badge: String? = null
+    badge: String? = null,
+    /** 标签配色；null = 跟随卡片前景色 */
+    badgeColor: Color? = null,
+    /** 整卡描边（Rust 版用蓝色把它从其它版本里挑出来）；null = 无描边 */
+    borderColor: Color? = null
 ) {
     // 列表行不做入场缩放：滚动时每行重新组合都会起一个缩放动画并额外建图层，
     // 快速滑动时多行动画叠加会掉帧
@@ -105,6 +111,7 @@ internal fun VersionItemLayout(
         color = color,
         contentColor = contentColor,
         shape = MaterialTheme.shapes.large,
+        border = borderColor?.let { BorderStroke(1.5.dp, it) },
         onClick = {
             if (selected) return@Surface
             onSelected()
@@ -158,12 +165,15 @@ internal fun VersionItemLayout(
                         )
                         if (badge != null) {
                             Spacer(Modifier.width(6.dp))
+                            val tone = badgeColor ?: contentColor
                             Text(
                                 text = badge,
                                 style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = tone,
                                 modifier = Modifier
                                     .clip(MaterialTheme.shapes.small)
-                                    .background(contentColor.copy(alpha = 0.15f))
+                                    .background(tone.copy(alpha = 0.18f))
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }

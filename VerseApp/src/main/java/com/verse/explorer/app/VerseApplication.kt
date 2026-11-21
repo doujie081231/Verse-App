@@ -96,8 +96,6 @@ class VerseApplication : Application(), ImageLoaderFactory {
         com.verse.explorer.app.terracotta.TerracottaController.appContext = this
         com.verse.explorer.app.install.FclCoreHost.init(this)
         SettingsRepository.init(this)
-        // Rust 版（Horizon）游戏语言默认中文：写 options.txt 的 lang 键，每个版本对齐一次
-        runCatching { com.verse.explorer.app.horizon.HorizonLocale.ensureChinese(this) }
         // 下载诊断日志（模组/版本/加载器/整合包）挂载 download.log
         com.verse.explorer.core.log.DownloadLog.init(this)
         database = Room.databaseBuilder(this, AppDatabase::class.java, "verse_explorer.db")

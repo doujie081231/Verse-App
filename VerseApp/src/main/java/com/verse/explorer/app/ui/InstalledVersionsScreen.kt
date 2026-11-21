@@ -450,6 +450,11 @@ fun InstalledVersionsScreen(navController: NavHostController) {
                                                 .isHorizonVersion(version.id)) "26.3" else null,
                                         badge = if (com.verse.explorer.app.horizon.HorizonLauncher
                                                 .isHorizonVersion(version.id)) "Rust" else null,
+                                        // Rust 版：蓝色标签 + 蓝色描边，从一堆版本里一眼挑出来
+                                        badgeColor = if (com.verse.explorer.app.horizon.HorizonLauncher
+                                                .isHorizonVersion(version.id)) com.verse.explorer.app.ui.theme.VerseColors.RustBlue else null,
+                                        borderColor = if (com.verse.explorer.app.horizon.HorizonLauncher
+                                                .isHorizonVersion(version.id)) com.verse.explorer.app.ui.theme.VerseColors.RustBlue else null,
                                         selected = version.id == currentLaunchVersionId,
                                         meta = metaMap[version.id] ?: VersionMetaRepository.VersionMeta(),
                                         pinnedToHome = com.verse.explorer.app.ui.home.VersionCardManager.hasCard(version.id),
