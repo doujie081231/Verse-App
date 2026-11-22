@@ -103,21 +103,26 @@ fun HomeScreen(
         scope.launch {
             try {
                 val vm = VersionManager(GameConfig.getGameDir(context))
+                // 内部 datagen 版本（早期手机端自建派生包的产物）是 Java 版本，不能出现在任何列表里
                 val versions = withContext(Dispatchers.IO) { vm.getLocalVersions() }
+                    .filterNot { it.id == com.verse.explorer.app.horizon.HorizonDatagenVersion.VERSION_ID }
                 // 主页版本选择器追加 Rust 版条目：只有准备好（引擎文件齐了）才出现，
                 // 否则列表里会多出一条点进去又要下载的「假已安装」。
                 // 判定是纯文件检查（HorizonPrep.isEngineReady），不加载引擎 so。
-                localVersions = if (com.verse.explorer.app.horizon.HorizonPrep.isInstalled(context)) {
+                val horizonReady = com.verse.explorer.app.horizon.HorizonPrep.isInstalled(context)
+                val allVisible = if (horizonReady) {
                     versions + HorizonLauncher.syntheticVersion()
                 } else {
                     versions
                 }
+                localVersions = allVisible
                 // 从版本管理页返回后,重新读取最后选中版本
                 if (route == Screen.Home.route) {
                     selectedVersionId = settingsLastVersion() ?: selectedVersionId
                 }
-                if (selectedVersionId == null && versions.isNotEmpty()) {
-                    selectedVersionId = versions.first().id
+                // 选中项必须仍在可见列表里：之前选了已清理的 datagen，会一直指着一个不存在的版本
+                if (selectedVersionId == null || allVisible.none { it.id == selectedVersionId }) {
+                    selectedVersionId = allVisible.firstOrNull()?.id
                 }
                 // 卡片列表刷新;首次使用自动固定当前版本
                 VersionCardManager.initialize(context)

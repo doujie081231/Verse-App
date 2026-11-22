@@ -28,6 +28,9 @@ object HorizonPrepLog {
     @Synchronized
     fun append(context: Context?, message: String) {
         append(message)
+        // 反馈包里只收 launch.log / download.log 这些，prep.log 收不到；
+        // 同步一份到 VerseLogger，用户下次反馈就能直接看到准备流程停在哪一步。
+        runCatching { com.verse.explorer.app.ui.VerseLogger.info(message, "HorizonPrep") }
         if (context == null) return
         runCatching {
             val file = File(HorizonPrep.home(context), "prep.log")

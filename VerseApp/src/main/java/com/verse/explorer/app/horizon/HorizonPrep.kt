@@ -60,11 +60,19 @@ object HorizonPrep {
         .retryOnConnectionFailure(true)
         .build()
 
-    /** Horizon 的游戏家目录（已与启动器其它数据隔离） */
-    fun home(context: Context): File {
-        val base = context.getExternalFilesDir(null) ?: context.filesDir
-        return File(base, "horizon").apply { mkdirs() }
-    }
+    /**
+     * Horizon 的游戏家目录。
+     *
+     * 必须与壳层 `Storage.home()` 完全一致：用户可以在档案页把家目录搬到存储根的 Horizon 文件夹，
+     * 那边一旦不同步，就会出现「引擎写在 A、启动器去 B 看」——表现为刚下到一半就显示已安装，
+     * 或者已经装好却每次都要重下。
+     */
+    fun home(context: Context): File =
+        runCatching { dev.horizonlab.horizon.Storage.home(context) }
+            .getOrElse {
+                val base = context.getExternalFilesDir(null) ?: context.filesDir
+                File(base, "horizon").apply { mkdirs() }
+            }
 
     fun derivedZip(context: Context): File = File(home(context), "horizon-derived.zip")
 
@@ -148,6 +156,8 @@ object HorizonPrep {
         val resources = File(home(context), "resources")
         return File(resources, "horizon-resources.json").isFile &&
             File(resources, "facts.json").isFile &&
+            // asset-index.json 是 index 阶段落的，用来排除「只有派生包、还没下资源」的半成品
+            File(resources, "asset-index.json").isFile &&
             !File(resources, ".horizon-setup-incomplete").exists()
     }
 

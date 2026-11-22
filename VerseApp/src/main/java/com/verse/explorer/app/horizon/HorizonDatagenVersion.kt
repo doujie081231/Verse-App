@@ -15,6 +15,27 @@ import java.io.File
 object HorizonDatagenVersion {
 
     const val VERSION_ID = "horizon-datagen"
+
+    /**
+     * 清掉早期版本在手机上自建派生包时留下的内部 `horizon-datagen` 版本。
+     *
+     * 它是一个 Java 版本（mainClass=net.minecraft.data.Main），会作为一张卡片出现在主页与
+     * 已安装列表里；用户点了它就走 JVM 启动链——这正是反馈里「点启动进了 Java、然后闪退」的来源。
+     * 现在的派生包改成官网直链 + 随包内置，这个版本没有存在意义。
+     */
+    fun purge(context: android.content.Context) {
+        runCatching {
+            val gameDir = com.verse.explorer.core.config.GameConfig.getGameDir(context)
+            val dir = File(com.verse.explorer.core.config.GameConfig.getVersionsDir(gameDir), VERSION_ID)
+            if (dir.exists() && dir.deleteRecursively()) {
+                com.verse.explorer.app.ui.VerseLogger.info("已清理内部版本 $VERSION_ID（${dir.absolutePath}）", "Horizon")
+            }
+        }
+        // 主页卡片网格里可能还钉着一张它的卡
+        runCatching {
+            com.verse.explorer.app.ui.home.VersionCardManager.removeCard(context, VERSION_ID)
+        }
+    }
     /** 包装类：丢弃启动器注入的游戏参数，只把 --reports/--output 传给数据生成器 */
     const val WRAPPER_MAIN = "verse.horizon.DatagenWrapper"
     /** 包装 jar 在 assets 里的名字，运行期拷进 libraries 后加入 classpath */

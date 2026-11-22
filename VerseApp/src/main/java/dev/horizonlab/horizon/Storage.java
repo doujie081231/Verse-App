@@ -23,7 +23,7 @@ import java.nio.file.Files;
  * without the permission both sides use the app's folder, so the game never starts on a folder
  * it can't write.
  */
-final class Storage {
+public final class Storage {
     private Storage() {}
 
     static final String CHOICE = "home-path.txt";
@@ -74,8 +74,8 @@ final class Storage {
         return true;
     }
 
-    /** The game folder now. */
-    static File home(Context c) {
+    /** The game folder now（public：启动器侧也要按同一路径判断是否就绪，不能各算一套）. */
+    public static File home(Context c) {
         File shared = chosen(c);
         if (shared != null && granted(c) && usable(shared)) return shared;
         return appDir(c);
