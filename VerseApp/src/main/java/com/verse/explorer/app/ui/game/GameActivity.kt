@@ -82,6 +82,8 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
 
     /** 手柄摇杆软件映射：直通开关关闭时由它把摇杆转成 WASD / 视角 */
     private val gamepadSticks by lazy { GamepadStickHandler(inputHandler) }
+    /** 软件映射路径的手柄按键/扳机（ZL2 GamepadMap 默认键位），直通开启时不介入 */
+    private val gamepadButtons by lazy { GamepadButtonHandler(inputHandler) }
     private lateinit var orchestrator: GameLaunchOrchestrator
     internal lateinit var textureView: TextureView
     private var surface: Surface? = null
@@ -443,6 +445,9 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
 
     override fun onPause() {
         super.onPause()
+        // 手柄断开/切后台：别把 Shift、Space、鼠标键卡在按下状态
+        runCatching { gamepadButtons.releaseAll() }
+        runCatching { gamepadSticks.releaseAll() }
         if (inputReady && inputHandler.isGrabbing()) {
             inputHandler.onKeyDown(KeyEvent.KEYCODE_ESCAPE, null)
             inputHandler.onKeyUp(KeyEvent.KEYCODE_ESCAPE, null)
@@ -811,6 +816,13 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
         val soft = (event.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD) ==
             android.view.KeyEvent.FLAG_SOFT_KEYBOARD
         if (!soft && event.keyCode != android.view.KeyEvent.KEYCODE_BACK && touchCharInput?.isEnabled != true) {
+            // 手柄 ABXY/十字键/Start：直通关闭时按 ZL2 默认键位映射成键鼠
+            if (!org.lwjgl.glfw.CallbackBridge.sGamepadDirectInput &&
+                gamepadButtons.isGamepadSource(event) &&
+                gamepadButtons.handleKey(event, inGame = inputHandler.isGrabbing())
+            ) {
+                return true
+            }
             if (inputHandler.handleHardwareKeyEvent(event)) return true
         }
         return super.dispatchKeyEvent(event)
@@ -842,7 +854,11 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
         if (consumeGamepadMotion(event)) return true
         // 直通关闭时用手柄摇杆软件映射（左摇杆 WASD、右摇杆视角），
         // 否则摇杆事件会被整块丢弃，玩家看到的就是"摇杆没反应"
-        if (!org.lwjgl.glfw.CallbackBridge.sGamepadDirectInput && gamepadSticks.handle(event)) return true
+        if (!org.lwjgl.glfw.CallbackBridge.sGamepadDirectInput) {
+            // 扳机（LT/RT）→ 鼠标右/左键，与 ZL2 默认映射一致
+            if (gamepadButtons.handleMotion(event)) return true
+            if (gamepadSticks.handle(event)) return true
+        }
         if (inputHandler.handleGenericMotion(event)) return true
         return super.dispatchGenericMotionEvent(event)
     }
