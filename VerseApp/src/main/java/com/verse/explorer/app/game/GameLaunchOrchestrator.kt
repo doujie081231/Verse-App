@@ -30,6 +30,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import com.verse.explorer.app.device.supportFor
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -275,6 +276,27 @@ class GameLaunchOrchestrator(
         }
     }
 
+    /** 游戏 JVM 是否已在运行（Surface 重建时用它决定「重连」还是「首次启动」） */
+    val isGameRunning: Boolean
+        get() = hasLaunched && fclBridge != null
+
+    /**
+     * Surface 被销毁但游戏继续跑（旋转/切前后台）。
+     *
+     * 与 FCL JVMActivity.onSurfaceTextureDestroyed 一致：只标记 surfaceDestroyed，
+     * 不调用 stopGame —— 之前这里直接杀 JVM，用户一翻转手机就「崩溃」。
+     */
+    fun onSurfaceLost() {
+        runCatching { fclBridge?.setSurfaceDestroyed(true) }
+        VerseLogger.info("Surface 已销毁，JVM 保持运行等待重连", TAG)
+    }
+
+    /** Surface 重建完成、已重连渲染输出 */
+    fun onSurfaceReattached() {
+        runCatching { fclBridge?.setSurfaceDestroyed(false) }
+        VerseLogger.info("Surface 重连完成", TAG)
+    }
+
     fun onSurfaceCreated(surface: Surface, surfaceTexture: SurfaceTexture?) {
         surfaceTextureRef = surfaceTexture
         if (!surfaceReady) {
@@ -506,6 +528,35 @@ class GameLaunchOrchestrator(
                 }
             }.onFailure { VerseLogger.warn("Vulkan 能力评估失败（仅影响 vkshim 门控）: ${it.message}", TAG) }
 
+            // FCL 的 MainActivity.checkVulkanThenLaunch / decideVulkanLaunch：缓存判定该版本不被支持时，
+            // 现场检测一次并把缺失项列出来，让用户自己决定是否继续——我们之前只刷新 shim 门控就照常启动，
+            // 用户看到的就是「进游戏就闪退」（26.3 的 OIT 着色器全挂）。
+            if (com.verse.explorer.app.device.VulkanCheckManager.hasVulkanBackend(fclVersion.id) &&
+                com.verse.explorer.app.device.VulkanCheckManager.cachedSupport(activity, fclVersion.id) == false
+            ) {
+                val useTurnip = !(if (!verSettings.usesGlobal) verSettings.vkDriverSystem
+                else SettingsRepository.getVkDriverSystem())
+                val driverPath = if (useTurnip) activity.applicationInfo.nativeLibraryDir else null
+                val caps = runCatching {
+                    com.verse.explorer.app.device.VulkanCheckManager.check(activity, useTurnip, driverPath)
+                }.getOrNull()
+                val support = caps?.supportFor(fclVersion.id)
+                if (support == null || !support.isSupported) {
+                    val missing = support?.missingRequired
+                        ?.joinToString("\n") { "· ${it.dependency.name}" }
+                        .orEmpty()
+                    VerseLogger.warn(
+                        "Vulkan 能力不足（${fclVersion.id}）：${missing.replace("\n", " / ")}", TAG
+                    )
+                    val go = askContinueWithoutVulkan(missing)
+                    if (!go) {
+                        VerseLogger.info("用户取消启动（Vulkan 能力不足）", TAG)
+                        withContext(Dispatchers.Main) { activity.finish() }
+                        return
+                    }
+                }
+            }
+
             // RenderPearl 的 Vulkan 后端（26.2+）要求 VK_EXT_vertex_attribute_divisor：
             // LWJGL/SDL 的 Vulkan 加载统一包装到 libvkshim.so（VULKAN_PTR）合成该扩展。
             // 仅 arm64-v8a 真机路径启用（模拟器 x86_64 / OpenGL 后端不受影响）。
@@ -649,6 +700,26 @@ class GameLaunchOrchestrator(
      * 发现不兼容条目直接抛错停止启动（错误信息走启动失败弹窗），
      * 避免用户装了不生效/进游戏即崩还不知道原因。
      */
+    /**
+     * 文案与 FCL 的 R.string.vulkan_check_launch_warning 一致：列出缺失依赖，默认允许继续。
+     */
+    private suspend fun askContinueWithoutVulkan(missing: String): Boolean = withContext(Dispatchers.Main) {
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            val text = if (missing.isBlank()) {
+                "这台设备的 Vulkan 驱动缺少该版本必需的能力，继续启动可能会进不去游戏。"
+            } else {
+                "这台设备的 Vulkan 驱动缺少该版本必需的能力，继续启动可能会进不去游戏：\n\n$missing"
+            }
+            android.app.AlertDialog.Builder(activity)
+                .setTitle("设备可能不支持该版本")
+                .setMessage(text)
+                .setPositiveButton("仍然启动") { _, _ -> if (cont.isActive) cont.resumeWith(Result.success(true)) }
+                .setNegativeButton("取消") { _, _ -> if (cont.isActive) cont.resumeWith(Result.success(false)) }
+                .setCancelable(false)
+                .show()
+        }
+    }
+
     private fun runModCompatibilityCheck(
         params: GameLaunchParams,
         gameDir: File,

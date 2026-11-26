@@ -1124,6 +1124,27 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
         VerseLogger.info("Surface texture available: ${width}x${height}")
         val s = Surface(surfaceTexture)
         surface = s
+        // 游戏已经在跑（旋转/切前后台导致 Surface 重建）：按 FCL JVMActivity.onSurfaceTextureAvailable
+        // 的 isRunning 分支重连，不能当成首次创建——否则会重复走启动流程或干脆把 JVM 弄崩。
+        if (::orchestrator.isInitialized && orchestrator.isGameRunning) {
+            runCatching {
+                val bridge = currentBridge
+                bridge?.setSurfaceDestroyed(false)
+                bridge?.setSurfaceTexture(surfaceTexture)
+                // FCL: CallbackBridge.setupBridgeWindow(nativeSurface)
+                org.lwjgl.glfw.CallbackBridge.setupBridgeWindow(s)
+                val resolved = MenuSetting.resolveRenderSize(width, height)
+                surfaceTexture.setDefaultBufferSize(resolved.first, resolved.second)
+                org.lwjgl.glfw.CallbackBridge.windowWidth = resolved.first
+                org.lwjgl.glfw.CallbackBridge.windowHeight = resolved.second
+                // SDL 渲染路径重新绑定 Surface（26.3+）
+                SdlBridge.prepareSurface(this, s, textureView.parent as ViewGroup)
+                orchestrator.onSurfaceChanged(width, height)
+                orchestrator.onSurfaceReattached()
+                VerseLogger.info("Surface 重建完成，已重连渲染输出（JVM 未重启）")
+            }.onFailure { VerseLogger.error("Surface 重连失败: ${it.message}") }
+            return
+        }
         if (::orchestrator.isInitialized) {
             orchestrator.onSurfaceCreated(s, surfaceTexture)
             orchestrator.onSurfaceChanged(width, height)
@@ -1194,14 +1215,42 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
     }
 
     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-        VerseLogger.info("Surface texture destroyed")
+        VerseLogger.info("Surface texture destroyed（保持 JVM 运行，等 Surface 重建后重连）")
         if (::orchestrator.isInitialized) {
-            orchestrator.onSurfaceDestroyed()
+            orchestrator.onSurfaceLost()
         }
+        // FCL JVMActivity.onSurfaceTextureDestroyed：setSurfaceDestroyed(true) + SDL surfaceDestroyed()
+        runCatching { org.libsdl.app.SDLActivity.getSDLSurface()?.surfaceDestroyed() }
         SdlBridge.unregisterSurface(surface)
         surface?.release()
         surface = null
         return true
+    }
+
+    /**
+     * 旋转/尺寸变化后补发一次窗口尺寸。
+     *
+     * 与 FCL JVMActivity.onConfigurationChanged / onPostResume 完全一致：系统只会在
+     * 尺寸真的变了时回调 onSurfaceTextureSizeChanged，180° 翻转这类「尺寸不变但显示方向变了」
+     * 不会触发，native 侧仍按旧旋转交换缓冲 → SDL/EGL abort（真机崩溃就是退出码 6）。
+     */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        repostSurfaceSize("onConfigurationChanged")
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        repostSurfaceSize("onPostResume")
+    }
+
+    private fun repostSurfaceSize(reason: String) {
+        if (!::textureView.isInitialized) return
+        val st = textureView.surfaceTexture ?: return
+        textureView.post {
+            VerseLogger.info("补发 Surface 尺寸（$reason）: ${textureView.width}x${textureView.height}")
+            onSurfaceTextureSizeChanged(st, textureView.width, textureView.height)
+        }
     }
 
     override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) {

@@ -9,6 +9,8 @@ enum class CrashType {
     LWJGL_ERROR,
     NATIVE_LIB_ERROR,
     MINECRAFT_CRASH,
+    /** 资源对象缺失：assets/objects 下的文件被删/没下完，纹理加载阶段必崩 */
+    ASSETS_MISSING,
     CLASS_NOT_FOUND,
     GLFW_ERROR,
     SHADER_ERROR,
@@ -32,6 +34,8 @@ object CrashDetector {
     private const val TAG = "CrashDetector"
 
     private val crashPatterns = mapOf(
+        // 放最前：这条日志行同时含 "NoSuchFileException"，不能被后面的通用规则抢走
+        "assets/objects/" to CrashType.ASSETS_MISSING,
         "java.lang.OutOfMemoryError" to CrashType.OUT_OF_MEMORY,
         "java.lang.StackOverflowError" to CrashType.STACK_OVERFLOW,
         "org.lwjgl.LWJGLException" to CrashType.LWJGL_ERROR,
@@ -53,6 +57,7 @@ object CrashDetector {
         CrashType.LWJGL_ERROR to "LWJGL 渲染错误",
         CrashType.NATIVE_LIB_ERROR to "原生库加载失败",
         CrashType.MINECRAFT_CRASH to "Minecraft 崩溃",
+        CrashType.ASSETS_MISSING to "游戏资源文件缺失",
         CrashType.CLASS_NOT_FOUND to "类缺失",
         CrashType.GLFW_ERROR to "GLFW 窗口错误",
         CrashType.SHADER_ERROR to "着色器编译失败",
@@ -68,6 +73,7 @@ object CrashDetector {
         CrashType.LWJGL_ERROR to "尝试切换渲染器",
         CrashType.NATIVE_LIB_ERROR to "尝试重新安装游戏",
         CrashType.MINECRAFT_CRASH to "查看崩溃报告获取详细信息",
+        CrashType.ASSETS_MISSING to "资源文件没下完或被清理了：到该版本的详情页点「下载/安装」再跑一次，会校验并补齐 assets/objects 里缺失的文件",
         CrashType.CLASS_NOT_FOUND to "检查游戏完整性或重新安装",
         CrashType.GLFW_ERROR to "检查显卡驱动或尝试不同渲染器",
         CrashType.SHADER_ERROR to "禁用光影或更新显卡驱动",
