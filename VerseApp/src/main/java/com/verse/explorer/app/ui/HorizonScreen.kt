@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -110,6 +111,27 @@ internal fun HorizonScreen(modifier: Modifier = Modifier) {
         )
 
         Spacer(Modifier.height(10.dp))
+
+        // 实验通道：换成 Starling 的引擎（他们的平台层 + 触控），入口仍在我们的页面。
+        // 只在 dex 注入成功时显示，避免给用户一个点了没反应的按钮。
+        if (com.verse.explorer.app.horizon.HorizonStarling.isAvailable(context)) {
+            TextButton(
+                onClick = {
+                    com.verse.explorer.app.horizon.HorizonStarling.launch(
+                        context,
+                        com.verse.explorer.app.horizon.HorizonPrep.home(context)
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "实验：改用 Starling 引擎启动（独立引擎与触控，首次需其自身初始化）",
+                    fontSize = 12.sp,
+                    color = VerseColors.RustBlue
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+        }
 
         HorizonNoticeCard()
     }
