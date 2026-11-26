@@ -298,37 +298,6 @@
             android:authorities="dev.horizonlab.horizon.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
-
-        <!-- ===== 实验：Starling 引擎（FCL-Team/starling，MIT） =====
-             NativeActivity 壳由我们提供，引擎（libsunrise_*.so）与他们的 Java 平台层
-             （classes3.dex，见 tools/inject-starling-dex.sh）来自其官方 APK。
-             只声明游戏用的 GameActivity；他们的 LauncherActivity 不声明，避免出现第二套启动器界面。 -->
-        <activity
-            android:name="io.github.juanluci.starling.GameActivity"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale|layoutDirection|colorMode|grammaticalGender|fontWeightAdjustment"
-            android:resizeableActivity="false"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-            <meta-data
-                android:name="android.app.lib_name"
-                android:value="sunrise_android" />
-        </activity>
-
-        <activity
-            android:name="io.github.juanluci.starling.StarlingActivity"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|fontScale|layoutDirection|colorMode|grammaticalGender|fontWeightAdjustment"
-            android:resizeableActivity="false"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-            <meta-data
-                android:name="android.app.lib_name"
-                android:value="sunrise_android" />
-        </activity>
-
     </application>
 
 </manifest>
