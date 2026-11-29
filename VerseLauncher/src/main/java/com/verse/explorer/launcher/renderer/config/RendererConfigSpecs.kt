@@ -23,9 +23,11 @@ object RendererConfigSpecs {
             RendererConfigField(
                 id = "enableNoError",
                 title = "忽略着色器错误",
-                description = "驱动编译着色器失败时是否继续运行。新版本游戏不开这项容易出现进世界即中断。",
+                description = "驱动编译着色器失败时是否继续运行。默认与 ZL2 一致走「自动」，"
+                    + "由驱动按游戏版本自己决定忽略范围；手动全开会让编译失败的着色器被静默吞掉，"
+                    + "画面可能出现整片方块不渲染。",
                 kind = ConfigFieldKind.CHOICE,
-                defaultValue = 3,
+                defaultValue = 0,
                 target = ConfigTarget.Json("enableNoError"),
                 options = listOf(
                     ConfigOption(0, "自动"),
@@ -48,16 +50,15 @@ object RendererConfigSpecs {
             RendererConfigField(
                 id = "enableANGLE",
                 title = "ANGLE 后端",
-                description = "让驱动通过 ANGLE 走上层 GLES。部分 Adreno 设备开启后更稳，Mali 一般用不到。",
-                kind = ConfigFieldKind.CHOICE,
-                defaultValue = 0,
+                description = "让驱动把 GLES 调用交给 ANGLE（GLES on Vulkan）执行。"
+                    + "驱动自身的 GLSL 编译器对 26.3 的着色器过于严格时，"
+                    + "走 ANGLE 由它自己翻译成 SPIR-V，可绕开编译失败导致的方块不渲染。"
+                    + "默认与 ZL2 一致：尽量开启（ANGLE 不可用时驱动会自动回退到系统 GLES）。",
+                // MG 读这个键时按布尔取值，写整数会被判成类型不匹配而走默认值（实测日志里
+                // enableAngle 一直是 false），所以这里用开关而不是四档选择。
+                kind = ConfigFieldKind.SWITCH,
+                defaultValue = true,
                 target = ConfigTarget.Json("enableANGLE"),
-                options = listOf(
-                    ConfigOption(0, "尽量关闭"),
-                    ConfigOption(1, "尽量开启"),
-                    ConfigOption(2, "强制关闭"),
-                    ConfigOption(3, "强制开启")
-                ),
                 group = "兼容"
             ),
             RendererConfigField(

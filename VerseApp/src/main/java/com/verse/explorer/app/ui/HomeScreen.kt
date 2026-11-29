@@ -1,5 +1,6 @@
 package com.verse.explorer.app.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -120,9 +121,14 @@ fun HomeScreen(
                 if (route == Screen.Home.route) {
                     selectedVersionId = settingsLastVersion() ?: selectedVersionId
                 }
-                // 选中项必须仍在可见列表里：之前选了已清理的 datagen，会一直指着一个不存在的版本
+                // 选中项必须仍在可见列表里：之前选了已清理的 datagen，会一直指着一个不存在的版本。
+                // 命中不了就把 last_version 一并改写——否则脏 id（用户把游戏目录指错、或旧版本被删）
+                // 会一直传进启动流程，表现为「点启动就报 Version 'xxx' does not exist」。
                 if (selectedVersionId == null || allVisible.none { it.id == selectedVersionId }) {
                     selectedVersionId = allVisible.firstOrNull()?.id
+                    selectedVersionId?.let {
+                        com.verse.explorer.core.data.SettingsRepository.setCustomSetting("last_version", it)
+                    }
                 }
                 // 卡片列表刷新;首次使用自动固定当前版本
                 VersionCardManager.initialize(context)
@@ -144,11 +150,24 @@ fun HomeScreen(
 
     val selected = localVersions.find { it.id == selectedVersionId }
     val gridState = rememberCardGridState()
-    val homeActions = remember {
+
+    /**
+     * 启动前校验版本确实存在（对齐 FCL：找不到版本时提示，而不是把 id 塞给引擎换来
+     * `Version 'xxx' does not exist in []` 这种不可读的崩溃）。
+     */
+    fun launchSafely(versionId: String?) {
+        if (launchState.isLaunching) return
+        if (versionId == null || localVersions.none { it.id == versionId }) {
+            Toast.makeText(context, "没有可启动的版本，请先下载或重新选择版本", Toast.LENGTH_SHORT).show()
+            runCatching { navController.navigate("installed_versions") }
+            return
+        }
+        launchController.launchGame(versionId)
+    }
+
+    val homeActions = remember(localVersions, launchState.isLaunching, navController) {
         HomeVersionActions(
-            onLaunch = { versionId ->
-                if (!launchState.isLaunching) launchController.launchGame(versionId)
-            },
+            onLaunch = { versionId -> launchSafely(versionId) },
             onOpenVersionSettings = { versionId ->
                 // Rust 版没有 Java 版设置项，跳到「Rust 版」页签
                 if (HorizonLauncher.isHorizonVersion(versionId)) {
@@ -174,7 +193,7 @@ fun HomeScreen(
             launching = launchState.isLaunching,
             onGoAccounts = { navController.navigate(Screen.Accounts.route) },
             onOpenVersions = { navController.navigate("installed_versions") },
-            onLaunch = { if (!launchState.isLaunching) launchController.launchGame(selectedVersionId) }
+            onLaunch = { launchSafely(selectedVersionId) }
         )
         CompositionLocalProvider(
             LocalHomeVersionActions provides homeActions,
@@ -202,7 +221,7 @@ fun HomeScreen(
                     // 重试前清掉已关闭标记，新一轮启动重新显示过程
                     launchOverlayDismissed = false
                     launchController.clearLaunchState()
-                    launchController.launchGame(selectedVersionId)
+                    launchSafely(selectedVersionId)
                 },
                 onFeedback = {
                     launchOverlayDismissed = true

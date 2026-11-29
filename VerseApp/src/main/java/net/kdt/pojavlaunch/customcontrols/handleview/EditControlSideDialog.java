@@ -573,4 +573,14 @@ public class EditControlSideDialog extends SideDialogView {
         mCurrentlyEditedButton.getControlView().addOnLayoutChangeListener(mLayoutChangedListener);
     }
 
+    /** 编辑器「控件组」面板用：当前选中的控件（没选中时为 null） */
+    public ControlInterface getCurrentlyEditedButton() {
+        return mCurrentlyEditedButton;
+    }
+
+    /** 编辑器「控件组」面板用：当前控件是否正在被编辑 */
+    public boolean hasCurrentlyEditedButton() {
+        return mCurrentlyEditedButton != null;
+    }
+
 }

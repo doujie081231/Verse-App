@@ -7,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -17,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +52,7 @@ import com.verse.explorer.app.data.UpdateChecker
 import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.launcher.renderer.RendererManager
+import com.verse.explorer.launcher.renderer.config.RendererConfigSpecs
 import com.verse.explorer.launcher.renderer.RendererPluginManager
 import java.io.File
 import com.verse.explorer.app.ui.components.PcButtonVariant
@@ -88,28 +89,28 @@ fun SettingsScreen(navController: NavHostController) {
     // 鼠标指针自定义图片与热点的持久化目录（幂等）
     MousePointerSetting.init(context.filesDir)
     // 左侧子页索引：0=启动设置 1=个性化 2=触控布局 3=控制设置 4=手柄设置 5=关于（原"其他"页已并入关于）
-    // 点击只改 targetPage，displayedPage 在退场动画结束的那一帧才切换。
     // 过渡期间只组合一棵内容树：原先 AnimatedContent 会把新旧两棵重量级设置页
     // 同时留在组合树里测量/绘制，切页瞬间明显掉帧。
     var targetPage by remember { mutableIntStateOf(0) }
     var displayedPage by remember { mutableIntStateOf(0) }
-    // 0 = 静止；0→1 = 旧页退场；-1→0 = 新页入场
+    // 入场进度：1 = 刚切过去（新页尚未就位），0 = 静止。
+    // 只做「新页滑入」这一段，不再先让旧页退场：
+    // 旧的「退场 90ms → 换内容 → 入场 170ms」会在中间留一帧接近全透明的空画面
+    // （alpha ≈ 0.12），观感就是先闪一下再卡一下；单段入场把总时长压到 180ms，
+    // 换内容的同一帧就开始动，点下去立刻有反馈。
     val pageMotion = remember { Animatable(0f) }
     var pageDirection by remember { mutableIntStateOf(1) }
 
     LaunchedEffect(targetPage) {
-        if (targetPage == displayedPage) {
-            pageMotion.snapTo(0f)
-            return@LaunchedEffect
-        }
+        if (targetPage == displayedPage) return@LaunchedEffect
         pageDirection = if (targetPage > displayedPage) 1 else -1
-        // 连点打断上一次入场动画时先收回静止位，避免留下半透明残影
-        if (pageMotion.value < 0f) pageMotion.snapTo(0f)
-        pageMotion.animateTo(1f, tween(90, easing = FastOutLinearInEasing))
         displayedPage = targetPage
-        pageMotion.snapTo(-1f)
-        pageMotion.animateTo(0f, tween(170, easing = LinearOutSlowInEasing))
+        // 连点时动画直接从头重来，不会叠出半透明残影
+        pageMotion.snapTo(1f)
+        pageMotion.animateTo(0f, tween(180, easing = LinearOutSlowInEasing))
     }
+    // 各子页各自的滚动位置：切走再切回来还停在原处，不会顶回最上面
+    val pageScrollStates = remember { HashMap<Int, LazyListState>() }
     val pages = listOf("启动设置", "个性化", "触控布局", "控制设置", "手柄设置", "关于")
     var renderScale by remember { mutableIntStateOf((MenuSetting.windowScale * 100).toInt().coerceIn(25, 300)) }
     // 保留的原有状态变量
@@ -159,6 +160,23 @@ fun SettingsScreen(navController: NavHostController) {
 
     // 渲染器插件：安装/卸载后回到页面时重扫，保证列表即时更新
     var pluginRevision by remember { mutableIntStateOf(0) }
+    // 渲染器候选列表 = 内置（库存在）+ 已安装插件。
+    // 提到页面级：只随 revision 重扫，不再因为「切回启动设置子页」重建 item 而重跑一遍磁盘扫描，
+    // 切页时下拉不会先空一下再填回来。
+    val rendererOptions by produceState(
+        initialValue = emptyList<Pair<String, String>>(),
+        context, pluginRevision
+    ) {
+        value = withContext(Dispatchers.IO) {
+            RendererPluginManager.load(context, force = true)
+            RendererManager.availableRenderers(context)
+        }.map { cfg -> cfg.id to cfg.displayLabel() }
+    }
+    LaunchedEffect(rendererOptions) {
+        if (rendererOptions.isNotEmpty() && rendererOptions.none { it.first == renderer }) {
+            renderer = rendererOptions.first().first
+        }
+    }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -333,32 +351,28 @@ fun SettingsScreen(navController: NavHostController) {
         }
 
         // 右侧内容区：PcBgPrimary 背景，卡片间间距 16dp
-        // 子页切换：退场 → 换内容 → 入场 的序列过渡。
-        // 位移/透明度/缩放都在 graphicsLayer 里按帧求值，只重绘图层、不重组内容树；
+        // 子页切换：换内容 → 新页滑入 的单段过渡。
+        // 位移/透明度都在 graphicsLayer 里按帧求值，只重绘图层、不重组内容树；
         // 同一时刻只有一棵设置页参与组合，避免双树同时测量/绘制造成的掉帧。
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
                 .graphicsLayer {
-                    val p = pageMotion.value
-                    val exit = p.coerceAtLeast(0f)
-                    val enter = (-p).coerceAtLeast(0f)
-                    val amount = exit + enter
-                    translationX = if (enter > 0f) {
-                        pageDirection * size.width * 0.06f * enter
-                    } else {
-                        -pageDirection * size.width * 0.06f * exit
-                    }
-                    alpha = 1f - amount * 0.88f
-                    val scale = 1f - amount * 0.015f
-                    scaleX = scale
-                    scaleY = scale
+                    val enter = pageMotion.value.coerceIn(0f, 1f)
+                    // 方向由左侧索引决定：往下切从右侧轻推入，往上切从左侧轻推入
+                    translationX = pageDirection * size.width * 0.03f * enter
+                    alpha = 1f - enter * 0.25f
                 }
         ) {
-            // 各子页独立持有 item 状态（展开的菜单、输入焦点等），切页不互相串用
+            // 各子页独立持有 item 状态（展开的菜单、输入焦点等），切页不互相串用；
+            // 滚动位置按页存在 pageScrollStates 里，切回来仍停在原处
+            val listState = remember(displayedPage) {
+                pageScrollStates.getOrPut(displayedPage) { LazyListState() }
+            }
             key(displayedPage) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .background(VerseColors.PcBgPrimary),
@@ -595,26 +609,50 @@ fun SettingsScreen(navController: NavHostController) {
                                 Spacer(Modifier.height(8.dp))
                             }
                             Spacer(Modifier.height(8.dp))
-                            // 渲染器列表 = 内置（库存在）+ 已安装插件；安装/卸载插件后按 revision 重扫
-                            val rendererOptions by produceState(
-                                initialValue = emptyList<Pair<String, String>>(),
-                                context, pluginRevision
-                            ) {
-                                value = withContext(Dispatchers.IO) {
-                                    RendererPluginManager.load(context, force = true)
-                                    RendererManager.availableRenderers(context)
-                                }.map { cfg -> cfg.id to cfg.displayLabel() }
-                            }
-                            LaunchedEffect(rendererOptions) {
-                                if (rendererOptions.isNotEmpty() && rendererOptions.none { it.first == renderer }) {
-                                    renderer = rendererOptions.first().first
-                                }
-                            }
+                            // 渲染器列表在页面级统一扫描（见 rendererOptions），这里只负责展示
                             PcDropdownRow(
                                 "渲染器",
                                 renderer,
                                 rendererOptions
                             ) { renderer = it }
+                            // 可配置渲染器（目前是 MobileGlues）的参数入口。
+                            // 反馈要求从「版本设置」挪到启动器设置——参数本来就存在全局层
+                            // （RendererConfigStore.loadGlobal），放在这里是它真正生效的位置。
+                            if (RendererConfigSpecs.of(renderer) != null) {
+                                var showRendererConfig by remember { mutableStateOf(false) }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "渲染器配置",
+                                            fontSize = 13.sp,
+                                            color = VerseColors.PcTextPrimary
+                                        )
+                                        Text(
+                                            "调整 ${rendererOptions.firstOrNull { it.first == renderer }?.second ?: renderer} 的驱动参数，下次启动生效",
+                                            fontSize = 11.sp,
+                                            color = VerseColors.PcTextMuted
+                                        )
+                                    }
+                                    PcButton(
+                                        "配置",
+                                        onClick = { showRendererConfig = true },
+                                        variant = PcButtonVariant.SECONDARY
+                                    )
+                                }
+                                if (showRendererConfig) {
+                                    RendererConfigDialog(
+                                        rendererId = renderer,
+                                        rendererName = rendererOptions.firstOrNull { it.first == renderer }?.second ?: renderer,
+                                        versionId = null,
+                                        onDismiss = { showRendererConfig = false }
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier

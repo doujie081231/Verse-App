@@ -94,6 +94,9 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
     private var inputReady = false
     private var surfaceUpdateCount = 0
 
+    /** 是否已把游戏会话从「加载中」切成正式游戏态（只上报一次） */
+    private var gameModeReported = false
+
     private var hitResultType = FCLBridge.HIT_RESULT_TYPE_UNKNOWN
 
     private val vpnPermissionLauncher = registerForActivityResult(
@@ -246,6 +249,11 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
             setupImmersiveMode()
 
             MenuSetting.init(getFilesDir())
+            // 系统级游戏模式：启动阶段先登记为「游戏中（加载）」，首帧就绪后再转正式游戏态。
+            // 关掉开关则完全不上报，退回系统默认调度。
+            if (MenuSetting.isGameMode) {
+                com.verse.explorer.app.game.GameModeController.reportGameplay(this, loading = true)
+            }
             com.verse.explorer.app.data.MousePointerSetting.init(getFilesDir())
             // 游戏侧通过 glfwSetCursor 上报指针形状，据此切换绘制用的指针图片
             org.lwjgl.glfw.CallbackBridge.setCursorShapeListener { glfwShape ->
@@ -462,6 +470,10 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
 
     override fun onDestroy() {
         net.kdt.pojavlaunch.MainActivity.hostHandler = null
+        // 结束游戏会话，让系统退出游戏模式（恢复普通调度/通知策略）
+        if (MenuSetting.isGameMode) {
+            com.verse.explorer.app.game.GameModeController.reportExit(this)
+        }
         try {
             TerracottaController.setWaiting(this, true)
         } catch (e: Throwable) {
@@ -509,6 +521,20 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (graphicOutputShown) {
+            // 「禁用触摸输入」：只保留鼠标/键盘/手柄。蓝牙 HID 鼠标在部分 ROM 上会同时
+            // 产生触摸事件，勾选此项后触摸屏事件整块丢弃，从源头消除重复点击。
+            if (MenuSetting.isDisableTouchInput && !inputHandler.isMouseEvent(ev) &&
+                ev.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE
+            ) {
+                return true
+            }
+            // 记录输入来源：实体鼠标和手指之间切换时，驱动「鼠标操作时隐藏」的控件组
+            // （对齐 ZL2 的 switchControlLayer(WhenMouse / None)）
+            if (inputHandler.isMouseEvent(ev) || ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+                controlLayout?.noteInputSource(CustomControls.ControlGroupData.INPUT_MOUSE)
+            } else if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                controlLayout?.noteInputSource(CustomControls.ControlGroupData.INPUT_TOUCH)
+            }
             if (multiplayerDialogOpen) {
                 // 联机对话框打开时不把触摸透传给游戏
                 return true
@@ -829,6 +855,15 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
     }
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        // 手柄按键：驱动「手柄操作时隐藏」的控件组（触摸/鼠标事件会切回去）
+        event?.let {
+            val src = it.source
+            if (src and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD ||
+                src and android.view.InputDevice.SOURCE_JOYSTICK == android.view.InputDevice.SOURCE_JOYSTICK
+            ) {
+                controlLayout?.noteInputSource(CustomControls.ControlGroupData.INPUT_GAMEPAD)
+            }
+        }
         if (event != null && consumeGamepadKey(event)) return true
         if (inputHandler.onKeyDown(keyCode, event)) return true
         // 游戏内返回键 = 给游戏发一对 ESC（呼出暂停菜单），不退出界面；
@@ -851,6 +886,15 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
 
     /** 外接键鼠兜底：物理鼠标 hover/按钮/滚轮在 Activity 层统一接入，避免被视图拦截 */
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        // 鼠标 hover / 手柄摇杆都会走 generic motion：据此记录最后输入来源
+        val src = event.source
+        if (src and android.view.InputDevice.SOURCE_MOUSE == android.view.InputDevice.SOURCE_MOUSE) {
+            controlLayout?.noteInputSource(CustomControls.ControlGroupData.INPUT_MOUSE)
+        } else if (src and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD ||
+            src and android.view.InputDevice.SOURCE_JOYSTICK == android.view.InputDevice.SOURCE_JOYSTICK
+        ) {
+            controlLayout?.noteInputSource(CustomControls.ControlGroupData.INPUT_GAMEPAD)
+        }
         if (consumeGamepadMotion(event)) return true
         // 直通关闭时用手柄摇杆软件映射（左摇杆 WASD、右摇杆视角），
         // 否则摇杆事件会被整块丢弃，玩家看到的就是"摇杆没反应"
@@ -905,6 +949,12 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
     fun onGraphicOutput() {
         VerseLogger.debug("onGraphicOutput fired, surface=${textureView?.width}x${textureView?.height}", "Input")
         statusOverlay.hide()
+        // 首帧就绪：把游戏会话从「加载中」切到正式游戏态，系统据此保持游戏模式
+        if (MenuSetting.isGameMode && !gameModeReported) {
+            gameModeReported = true
+            com.verse.explorer.app.game.GameModeController.reportGameplay(this, loading = false)
+            com.verse.explorer.app.game.GameModeController.logCurrentMode(this)
+        }
         // 此处无需重复推送；isInputReady 打开后再推送会触发 GLFW WindowSize 回调，可能干扰渲染循环。
         // textureView?.let { CallbackBridge.sendUpdateWindowSize(it.width, it.height) }
         CallbackBridge.nativeSetInputReady(true)

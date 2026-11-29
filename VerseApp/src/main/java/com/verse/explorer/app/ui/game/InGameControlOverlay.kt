@@ -653,6 +653,10 @@ class InGameControlOverlay(
             MenuSetting.isDisableLeftTouch = on
             MenuSetting.notifyChange(MenuSetting.Key.DISABLE_LEFT_TOUCH)
         })
+        content.addView(rows.switchRow("禁用触摸输入", MenuSetting.isDisableTouchInput) { on ->
+            MenuSetting.isDisableTouchInput = on
+            MenuSetting.notifyChange(MenuSetting.Key.DISABLE_TOUCH_INPUT)
+        })
 
         // ===== 鼠标 =====
         content.addView(rows.sectionHeader("鼠标"))
@@ -750,6 +754,18 @@ class InGameControlOverlay(
             MenuSetting.isPerformanceMode = on
             MenuSetting.notifyChange(MenuSetting.Key.PERFORMANCE_MODE)
             activity.window.setSustainedPerformanceMode(on)
+        })
+        // 系统级游戏模式：和上面的「持续性能模式」不是一回事——那个只压住窗口降频，
+        // 这个是把本次运行登记成系统游戏会话，厂商的性能调度/通知抑制才生效。
+        content.addView(rows.switchRow("游戏模式（系统级）", MenuSetting.isGameMode) { on ->
+            MenuSetting.isGameMode = on
+            MenuSetting.notifyChange(MenuSetting.Key.GAME_MODE)
+            if (on) {
+                com.verse.explorer.app.game.GameModeController.reportGameplay(activity)
+                com.verse.explorer.app.game.GameModeController.logCurrentMode(activity)
+            } else {
+                com.verse.explorer.app.game.GameModeController.reportExit(activity)
+            }
         })
         content.addView(rows.switchRow("显示日志", MenuSetting.isShowLog) { on ->
             MenuSetting.isShowLog = on

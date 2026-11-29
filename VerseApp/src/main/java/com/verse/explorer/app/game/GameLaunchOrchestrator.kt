@@ -515,47 +515,66 @@ class GameLaunchOrchestrator(
             // FCL 对 26.2+ 一律先做这一步能力评估（它还会据此拦截不支持 26.3 的机器）。
             runCatching {
                 if (com.verse.explorer.app.device.VulkanCheckManager.hasVulkanBackend(fclVersion.id)) {
-                    val useTurnip = !(if (!verSettings.usesGlobal) verSettings.vkDriverSystem
+                    // Turnip（freedreno）只实现 Qualcomm Adreno（versesdl 的探测也是按
+                    // vendorID 0x5143 判定的）。Mali 等非高通设备上选 Turnip 只会白白
+                    // 探测失败再回落系统驱动，而「用 Turnip 探测」得到的结论（usedCustomDriver=true
+                    // → 不需要 vkshim）会被缓存下来，反把系统驱动真正缺的扩展门控关掉。
+                    // 这里直接按硬件收敛：非高通一律按系统驱动评估。
+                    val socMaker = if (android.os.Build.VERSION.SDK_INT >= 31)
+                        android.os.Build.SOC_MANUFACTURER.orEmpty() else ""
+                    val hardware = android.os.Build.HARDWARE.orEmpty().lowercase()
+                    val isQualcomm = socMaker.equals("Qualcomm", ignoreCase = true) ||
+                        (socMaker.isBlank() &&
+                            (hardware.contains("qcom") || hardware.contains("msm") || hardware.startsWith("sm")))
+                    val useTurnip = isQualcomm && !(if (!verSettings.usesGlobal) verSettings.vkDriverSystem
                     else SettingsRepository.getVkDriverSystem())
                     val driverPath = if (useTurnip) activity.applicationInfo.nativeLibraryDir else null
-                    com.verse.explorer.app.device.VulkanCheckManager.ensureSupported(
+                    var ensure = com.verse.explorer.app.device.VulkanCheckManager.ensureSupported(
                         activity, fclVersion.id, useTurnip, driverPath
                     )
+                    // 换过「驱动来源（系统驱动 / Turnip）」后旧记录对不上，ensureSupported 只会返回
+                    // NEED_CHECK 并把 shim 门控留在安全侧（关闭）。以前这里直接照常启动，
+                    // 于是系统驱动缺 VK_EXT_vertex_attribute_divisor 的机器（只报了 KHR 新名）
+                    // 拿不到 vkshim 合成的扩展 → RenderPearl 报 "Device missing capabilities" → 进不去。
+                    // ZL2 的 checkVulkanThenLaunch 在这种情况下会现场跑一次检测，这里对齐。
+                    var caps: com.verse.explorer.app.device.VulkanCapabilities? = null
+                    if (ensure == com.verse.explorer.app.device.VulkanEnsureResult.NEED_CHECK) {
+                        caps = com.verse.explorer.app.device.VulkanCheckManager.check(
+                            activity, useTurnip, driverPath
+                        )
+                        ensure = com.verse.explorer.app.device.VulkanCheckManager.ensureSupported(
+                            activity, fclVersion.id, useTurnip, driverPath
+                        )
+                        VerseLogger.info(
+                            "Vulkan 现场检测完成: 探测=${caps != null}, 结论=$ensure, " +
+                                "shim=${com.verse.explorer.app.device.VulkanCheckManager.needsVulkanShim}",
+                            TAG
+                        )
+                    }
                     VerseLogger.info(
                         "Vulkan 能力评估: shim=${com.verse.explorer.app.device.VulkanCheckManager.needsVulkanShim}" +
-                            "（版本=${fclVersion.id}, turnip=$useTurnip）", TAG
+                            "（版本=${fclVersion.id}, turnip=$useTurnip, 结论=$ensure）", TAG
                     )
-                }
-            }.onFailure { VerseLogger.warn("Vulkan 能力评估失败（仅影响 vkshim 门控）: ${it.message}", TAG) }
 
-            // FCL 的 MainActivity.checkVulkanThenLaunch / decideVulkanLaunch：缓存判定该版本不被支持时，
-            // 现场检测一次并把缺失项列出来，让用户自己决定是否继续——我们之前只刷新 shim 门控就照常启动，
-            // 用户看到的就是「进游戏就闪退」（26.3 的 OIT 着色器全挂）。
-            if (com.verse.explorer.app.device.VulkanCheckManager.hasVulkanBackend(fclVersion.id) &&
-                com.verse.explorer.app.device.VulkanCheckManager.cachedSupport(activity, fclVersion.id) == false
-            ) {
-                val useTurnip = !(if (!verSettings.usesGlobal) verSettings.vkDriverSystem
-                else SettingsRepository.getVkDriverSystem())
-                val driverPath = if (useTurnip) activity.applicationInfo.nativeLibraryDir else null
-                val caps = runCatching {
-                    com.verse.explorer.app.device.VulkanCheckManager.check(activity, useTurnip, driverPath)
-                }.getOrNull()
-                val support = caps?.supportFor(fclVersion.id)
-                if (support == null || !support.isSupported) {
-                    val missing = support?.missingRequired
-                        ?.joinToString("\n") { "· ${it.dependency.name}" }
-                        .orEmpty()
-                    VerseLogger.warn(
-                        "Vulkan 能力不足（${fclVersion.id}）：${missing.replace("\n", " / ")}", TAG
-                    )
-                    val go = askContinueWithoutVulkan(missing)
-                    if (!go) {
-                        VerseLogger.info("用户取消启动（Vulkan 能力不足）", TAG)
-                        withContext(Dispatchers.Main) { activity.finish() }
-                        return
+                    // 能力不足时把缺失项列出来，让用户自己决定是否继续（对齐 ZL2 的
+                    // decideVulkanLaunch：不擅自拦，也不静默启动后进游戏闪退）
+                    if (ensure == com.verse.explorer.app.device.VulkanEnsureResult.UNSUPPORTED) {
+                        val support = caps?.supportFor(fclVersion.id)
+                        val missing = support?.missingRequired
+                            ?.joinToString("\n") { "· ${it.dependency.name}" }
+                            .orEmpty()
+                        VerseLogger.warn(
+                            "Vulkan 能力不足（${fclVersion.id}）：${missing.replace("\n", " / ")}", TAG
+                        )
+                        val go = askContinueWithoutVulkan(missing)
+                        if (!go) {
+                            VerseLogger.info("用户取消启动（Vulkan 能力不足）", TAG)
+                            withContext(Dispatchers.Main) { activity.finish() }
+                            return
+                        }
                     }
                 }
-            }
+            }.onFailure { VerseLogger.warn("Vulkan 能力评估失败（仅影响 vkshim 门控）: ${it.message}", TAG) }
 
             // RenderPearl 的 Vulkan 后端（26.2+）要求 VK_EXT_vertex_attribute_divisor：
             // LWJGL/SDL 的 Vulkan 加载统一包装到 libvkshim.so（VULKAN_PTR）合成该扩展。

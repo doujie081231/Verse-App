@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,7 +55,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.verse.explorer.app.ui.components.LittleTextLabel
 import com.verse.explorer.app.ui.components.MarqueeText
 import com.verse.explorer.app.ui.components.TextRailItem
@@ -84,8 +87,8 @@ internal fun VersionItemLayout(
     /** 由 ReorderableItem 作用域提供（含 draggableHandle）；null = 不显示拖动手柄 */
     dragHandleModifier: Modifier? = null,
     influencedByBackground: Boolean = true,
-    color: Color = cardColor(influencedByBackground),
-    contentColor: Color = onCardColor(),
+    color: Color = VerseColors.PcBgCard,
+    contentColor: Color = VerseColors.PcTextPrimary,
     blur: Int = VersePersonalization.backgroundBlur,
     onSelected: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
@@ -111,9 +114,10 @@ internal fun VersionItemLayout(
         color = color,
         contentColor = contentColor,
         shape = MaterialTheme.shapes.large,
-        border = borderColor?.let { BorderStroke(1.5.dp, it) },
+        border = borderColor?.let { BorderStroke(1.5.dp, it) }
+            ?: BorderStroke(1.dp, VerseColors.PcBorder),
         onClick = {
-            if (selected) return@Surface
+            // 已选中的版本也回调：调用方要靠这次点击执行「选中后回主页」
             onSelected()
         }
     ) {
@@ -136,17 +140,20 @@ internal fun VersionItemLayout(
                         imageVector = Icons.Filled.DragHandle,
                         contentDescription = "长按拖动排序",
                         modifier = Modifier.size(20.dp),
-                        tint = onCardColor().copy(alpha = 0.6f)
+                        tint = VerseColors.PcTextMuted
                     )
                 }
             }
 
             RadioButton(
                 selected = selected,
-                onClick = {
-                    if (selected) return@RadioButton
-                    onSelected()
-                }
+                onClick = { onSelected() },
+                colors = RadioButtonDefaults.colors(
+                    selectedColor = VerseColors.PcAccent,
+                    unselectedColor = VerseColors.PcTextMuted,
+                    disabledSelectedColor = VerseColors.PcTextMuted,
+                    disabledUnselectedColor = VerseColors.PcBorder
+                )
             )
 
             // 版本信息
@@ -205,7 +212,9 @@ internal fun VersionItemLayout(
                         if (baseVersion.isNullOrBlank() && hint.isNullOrBlank()) {
                             LittleTextLabel(
                                 text = versionTypeLabel(version),
-                                textStyle = MaterialTheme.typography.labelSmall
+                                textStyle = MaterialTheme.typography.labelSmall,
+                                color = VerseColors.PcTextSecondary.copy(alpha = 0.15f),
+                                contentColor = VerseColors.PcTextSecondary
                             )
                         }
                     }
@@ -252,6 +261,8 @@ internal fun VersionItemLayout(
                     expanded = menuExpanded,
                     shape = MaterialTheme.shapes.large,
                     shadowElevation = 3.dp,
+                    containerColor = VerseColors.PcBgCard,
+                    border = BorderStroke(1.dp, VerseColors.PcBorder),
                     onDismissRequest = { menuExpanded = false }
                 ) {
                     DropdownMenuItem(
@@ -323,34 +334,40 @@ internal fun VersionItemLayout(
     }
 }
 
-/** 版本分类条目 */
+/** 版本分类条目：Verse 风格胶囊，选中黑底白字、未选中纯文字 */
 @Composable
 internal fun VersionCategoryItem(
     modifier: Modifier = Modifier,
     value: VersionCategory,
     versionsCount: Int,
     selected: Boolean,
-    shape: Shape = MaterialTheme.shapes.large,
-    selectedContentColor: Color = MaterialTheme.colorScheme.onSurface,
-    unselectedContentColor: Color = MaterialTheme.colorScheme.onSurface,
-    style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.labelMedium,
     enabled: Boolean = true,
     onClick: () -> Unit = {}
 ) {
-    TextRailItem(
-        modifier = modifier,
-        text = {
-            Text(text = value.label, style = style)
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(text = "($versionsCount)", style = style)
-        },
-        onClick = onClick,
-        selected = selected,
-        shape = shape,
-        selectedContentColor = selectedContentColor,
-        unselectedContentColor = unselectedContentColor,
-        enabled = enabled
-    )
+    val container = if (selected) VerseColors.PcAccent else Color.Transparent
+    val content = if (selected) VerseColors.PcAccentText else VerseColors.PcTextSecondary
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(container)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = value.label,
+            color = content,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = "($versionsCount)",
+            color = content.copy(alpha = if (selected) 0.6f else 0.5f),
+            fontSize = 11.sp
+        )
+    }
 }
 
 /** 左栏游戏目录胶囊：显示当前激活目录，⋯ 菜单切换 / 移除 / 打开 */
@@ -366,13 +383,14 @@ internal fun GameDirPill(
     var menuExpanded by remember { mutableStateOf(false) }
     val currentPath = activePath ?: defaultPath
     val title = if (activePath == null) "默认游戏目录" else File(currentPath).name.ifBlank { currentPath }
-    val color = itemColor()
+    val color = VerseColors.PcBgCard
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = color,
-        contentColor = onItemColor(),
-        shape = MaterialTheme.shapes.large
+        contentColor = VerseColors.PcTextPrimary,
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, VerseColors.PcBorder)
     ) {
         Row(
             modifier = Modifier
@@ -404,6 +422,8 @@ internal fun GameDirPill(
                     expanded = menuExpanded,
                     shape = MaterialTheme.shapes.large,
                     shadowElevation = 3.dp,
+                    containerColor = VerseColors.PcBgCard,
+                    border = BorderStroke(1.dp, VerseColors.PcBorder),
                     onDismissRequest = { menuExpanded = false }
                 ) {
                     GameDirMenuItem(
@@ -491,9 +511,10 @@ internal fun RailPillButton(text: String, onClick: () -> Unit) {
     val shape = MaterialTheme.shapes.large
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = shape
+        color = VerseColors.PcBgCard,
+        contentColor = VerseColors.PcTextPrimary,
+        shape = shape,
+        border = BorderStroke(1.dp, VerseColors.PcBorder)
     ) {
         Box(
             modifier = Modifier

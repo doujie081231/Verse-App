@@ -2,15 +2,21 @@ package com.verse.explorer.app.ui.game
 
 import android.graphics.Color
 import android.os.Bundle
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +29,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -30,6 +39,7 @@ import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,6 +76,9 @@ class LayoutEditorActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 编辑器必须整屏沉浸：状态栏会压住顶部工具条（反馈里「按钮点了没反应」其实是
+        // 点击落在状态栏区域），底部导航栏也会盖住画布下沿。
+        enterImmersiveMode()
 
         Tools.init(this)
         LauncherPreferences.init(this)
@@ -136,6 +149,24 @@ class LayoutEditorActivity : ComponentActivity() {
         if (target != null) controlLayout.editControlButton(target)
     }
 
+    /** 控件组快照：Java 侧数据不是 Compose 状态，面板每次操作后重新取一次 */
+    private fun snapshotGroups(): List<EditorGroupItem> {
+        val all = controlLayout.getControlGroups().filter { !it.id.isNullOrEmpty() }
+        return all.mapIndexed { index, group ->
+            EditorGroupItem(
+                id = group.id,
+                name = group.name?.takeIf { it.isNotBlank() } ?: "未命名组",
+                visibilityType = group.getVisibilityTypeSafe(),
+                visible = controlLayout.isEditorGroupVisible(group.id),
+                memberCount = group.buttons.size + group.joysticks.size,
+                hideWhenMouse = group.isHideWhenMouse(),
+                hideWhenGamepad = group.isHideWhenGamepad(),
+                // 「下层」= 列表里的下一项，最底层没有可合并目标
+                canMergeDown = index + 1 < all.size
+            )
+        }
+    }
+
     private fun confirmExit() {
         if (controlLayout.isModified()) {
             controlLayout.askToExit(object : EditorExitable {
@@ -164,7 +195,12 @@ class LayoutEditorActivity : ComponentActivity() {
         var offset by remember { mutableStateOf(Offset.Zero) }
         var barSize by remember { mutableStateOf(IntSize.Zero) }
 
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        // 控件组面板：组数据在 Java 侧，用 tick 强制重读一次快照
+        var groupPanelOpen by remember { mutableStateOf(false) }
+        var groupTick by remember { mutableIntStateOf(0) }
+
+        // 沉浸后画布会铺到刘海/挖孔下方，工具条按 displayCutout 内缩，避免被前置摄像头挡住
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
             val maxWidthPx = constraints.maxWidth
             val maxHeightPx = constraints.maxHeight
             val marginPx = with(LocalDensity.current) { 8.dp.toPx() }
@@ -202,11 +238,11 @@ class LayoutEditorActivity : ComponentActivity() {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .fillMaxWidth(0.96f)
                     .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
                     .onGloballyPositioned { barSize = it.size }
                     .background(VerseColors.PcBgCard.copy(alpha = 0.92f), RoundedCornerShape(14.dp))
                     .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // 拖动手柄：按住这里拖，整条工具跟着走（按钮本身保持原来的点击行为）
@@ -226,14 +262,135 @@ class LayoutEditorActivity : ComponentActivity() {
                         modifier = Modifier.size(16.dp)
                     )
                 }
-                if (expanded) {
-                    PcButton(text = "返回", onClick = onBack, variant = PcButtonVariant.SECONDARY)
-                    PcButton(text = "添加按键", onClick = onAddButton, variant = PcButtonVariant.OUTLINE)
-                    PcButton(text = "添加方向控制键", onClick = onAddJoystick, variant = PcButtonVariant.OUTLINE)
-                    PcButton(text = "保存", onClick = onSave, variant = PcButtonVariant.PRIMARY)
+                // 按钮变多后在窄屏上会超出屏幕，允许横向滑动，避免「保存」被挤出可视区
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 6.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (expanded) {
+                        PcButton(text = "返回", onClick = onBack, variant = PcButtonVariant.SECONDARY)
+                        PcButton(text = "添加按键", onClick = onAddButton, variant = PcButtonVariant.OUTLINE)
+                        PcButton(text = "添加方向控制键", onClick = onAddJoystick, variant = PcButtonVariant.OUTLINE)
+                        PcButton(
+                            text = "控件组",
+                            onClick = { groupPanelOpen = true },
+                            variant = PcButtonVariant.OUTLINE
+                        )
+                        PcButton(text = "保存", onClick = onSave, variant = PcButtonVariant.PRIMARY)
+                    }
                 }
             }
+
+            if (groupPanelOpen) {
+                val groups = remember(groupTick) { snapshotGroups() }
+                val previewScenario = remember(groupTick) { controlLayout.getEditorPreviewScenario() }
+                val previewInput = remember(groupTick) { controlLayout.getEditorPreviewInput() }
+                val focusedGroup = remember(groupTick) { controlLayout.getFocusedGroup() }
+                val selectionGroup = remember(groupTick) { controlLayout.getEditingControlGroupId() }
+                val hasSelection = remember(groupTick) { controlLayout.hasEditingControl() }
+
+                ControlGroupPanel(
+                    groups = groups,
+                    previewScenario = previewScenario,
+                    previewInput = previewInput,
+                    focusedGroupId = focusedGroup,
+                    selectionGroupId = selectionGroup,
+                    hasSelection = hasSelection,
+                    onClose = { groupPanelOpen = false },
+                    onCreate = {
+                        controlLayout.createControlGroup("控件组 ${groups.size + 1}")
+                        groupTick++
+                    },
+                    onToggleVisible = { group ->
+                        controlLayout.setEditorGroupVisible(group.id, !group.visible)
+                        groupTick++
+                    },
+                    onFocus = { groupId ->
+                        controlLayout.setFocusedGroup(groupId)
+                        groupTick++
+                    },
+                    onScenarioChange = { group, type ->
+                        controlLayout.setGroupVisibilityType(group.id, type)
+                        groupTick++
+                    },
+                    onRename = { group, name ->
+                        controlLayout.renameControlGroup(group.id, name)
+                        groupTick++
+                    },
+                    onDelete = { group ->
+                        controlLayout.deleteControlGroup(group.id)
+                        groupTick++
+                        android.widget.Toast.makeText(
+                            this@LayoutEditorActivity,
+                            "已删除「${group.name}」，组内 ${group.memberCount} 个控件已转为常驻显示",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onPreviewChange = { scenario ->
+                        controlLayout.setEditorPreviewScenario(scenario)
+                        groupTick++
+                    },
+                    onPreviewInputChange = { input ->
+                        controlLayout.setEditorPreviewInput(input)
+                        groupTick++
+                    },
+                    onToggleHideMouse = { group, hide ->
+                        controlLayout.setGroupHideWhenMouse(group.id, hide)
+                        groupTick++
+                    },
+                    onToggleHideGamepad = { group, hide ->
+                        controlLayout.setGroupHideWhenGamepad(group.id, hide)
+                        groupTick++
+                    },
+                    onMergeDown = { group ->
+                        val merged = controlLayout.mergeGroupDownward(group.id)
+                        groupTick++
+                        android.widget.Toast.makeText(
+                            this@LayoutEditorActivity,
+                            if (merged) {
+                                "已把「${group.name}」的 ${group.memberCount} 个控件并入下一组"
+                            } else {
+                                "已经在最下层，没有可合并的组"
+                            },
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onAssign = { group ->
+                        val ok = controlLayout.assignEditingControlToGroup(group.id)
+                        groupTick++
+                        if (!ok) {
+                            android.widget.Toast.makeText(
+                                this@LayoutEditorActivity,
+                                "先在画布上点一个控件，再加入控件组",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onUnassign = {
+                        controlLayout.assignEditingControlToGroup(null)
+                        groupTick++
+                    }
+                )
+            }
         }
+    }
+
+    private fun enterImmersiveMode() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    /** 某些 ROM 在触摸后会重新显示系统栏，重新获得焦点时再隐藏一次 */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enterImmersiveMode()
     }
 
     companion object {

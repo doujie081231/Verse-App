@@ -109,6 +109,10 @@ class GameInputHandler(
     // 重新进入时基线 downX/downY 过期 → 一次巨 delta → 视角跳屏。超时强制重置基线。
     private var lastGrabbedMoveTime = 0L
 
+    /** GUI 态双指滚动：上一次指针 Y 与累计位移（对齐 FCL Scroller 的余量累积） */
+    private var guiScrollLastY = Float.NaN
+    private var guiScrollAccum = 0f
+
     private val clickDownRunnable = Runnable { sendKeyEvent(MOUSE_LEFT, true) }
     private val clickUpRunnable = Runnable { sendKeyEvent(MOUSE_LEFT, false) }
 
@@ -241,6 +245,14 @@ class GameInputHandler(
         }
     }
 
+    /**
+     * 物理鼠标按键：与 FCL `FCLInput.handleExternalMouseEvent` 完全一致——
+     * 只认 `ACTION_BUTTON_PRESS` / `ACTION_BUTTON_RELEASE` 的 `getActionButton()`。
+     *
+     * 旧实现用 `buttonState` 与上一状态差分补报按键，在「ACTION_BUTTON_PRESS 与
+     * ACTION_DOWN 同时到达」或「蓝牙 HID 驱动重复上报」时会多发一次点击，
+     * 表现就是游戏里点一下合成两个、物品栏单击无效（反馈里的双击问题）。
+     */
     fun handleExternalMouseEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
@@ -250,12 +262,6 @@ class GameInputHandler(
                     MotionEvent.BUTTON_SECONDARY -> sendKeyEvent(MOUSE_RIGHT, press)
                     MotionEvent.BUTTON_TERTIARY -> sendKeyEvent(MOUSE_MIDDLE, press)
                 }
-            }
-            // 只有 DOWN/UP 事件的鼠标：用 buttonState 与上次状态差分补报按键
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP -> {
-                val buttons = event.buttonState
-                applyButtonDiff(lastMouseButtonState xor buttons, buttons)
-                lastMouseButtonState = buttons
             }
             MotionEvent.ACTION_SCROLL -> {
                 val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
@@ -288,28 +294,9 @@ class GameInputHandler(
         return handleExternalMouseEvent(event)
     }
 
-    private fun applyButtonDiff(changed: Int, buttons: Int) {
-        fun dispatch(button: Int) {
-            if (changed and button != 0) {
-                val pressed = buttons and button != 0
-                when (button) {
-                    MotionEvent.BUTTON_PRIMARY -> sendKeyEvent(MOUSE_LEFT, pressed)
-                    MotionEvent.BUTTON_SECONDARY -> sendKeyEvent(MOUSE_RIGHT, pressed)
-                    MotionEvent.BUTTON_TERTIARY -> sendKeyEvent(MOUSE_MIDDLE, pressed)
-                }
-            }
-        }
-        dispatch(MotionEvent.BUTTON_PRIMARY)
-        dispatch(MotionEvent.BUTTON_SECONDARY)
-        dispatch(MotionEvent.BUTTON_TERTIARY)
-    }
-
-    /** 物理鼠标按键位掩码（按 buttonState 差分上报左/右/中键） */
-    private var lastMouseButtonState = 0
-
     /**
-     * 物理鼠标事件：不依赖「实体鼠标控制」开关，始终按 buttonState 差分上报左/右/中键，
-     * 并处理移动（hover/拖动）与滚轮。
+     * 物理鼠标事件：不依赖「实体鼠标控制」开关，
+     * 按键按 [handleExternalMouseEvent]（BUTTON_PRESS/RELEASE）上报，移动与滚轮在此处理。
      */
     /**
      * 鼠标来源判定：普通物理鼠标是 [InputDevice.SOURCE_MOUSE]，
@@ -323,23 +310,13 @@ class GameInputHandler(
     fun handlePhysicalMouseEvent(event: MotionEvent): Boolean {
         if (!isMouseEvent(event)) return false
 
-        val buttons = event.buttonState
-        val changed = lastMouseButtonState xor buttons
-        applyButtonDiff(changed, buttons)
-        lastMouseButtonState = buttons
-
         when (event.actionMasked) {
             // 未建立指针捕获时的实体鼠标移动（含未按键的 hover、按住拖动）：
             // 这类事件不会进捕获监听，必须在这里按位移处理，否则进游戏后鼠标完全不动
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> handlePhysicalMouseMove(event)
-            MotionEvent.ACTION_SCROLL -> {
-                val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                for (i in 0 until kotlin.math.abs(vScroll.toInt())) {
-                    sendKeyEvent(if (vScroll > 0) MOUSE_SCROLL_UP else MOUSE_SCROLL_DOWN, true)
-                }
-            }
         }
-        return true
+        // 按键与滚轮统一交给 handleExternalMouseEvent（只认 BUTTON_PRESS/RELEASE）
+        return handleExternalMouseEvent(event)
     }
 
     /** 上次处理过的实体鼠标位置（无相对轴时用相邻位置差算位移） */
@@ -473,21 +450,53 @@ class GameInputHandler(
 
     private fun handleGuiTouch(event: MotionEvent, mainIndex: Int) {
         val bridge = bridgeProvider() ?: return
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
-            if (event.action == MotionEvent.ACTION_MOVE) {
-                setPointer(event.rawX, event.rawY)
+        // 实体鼠标（含 SOURCE_MOUSE_RELATIVE / TOOL_TYPE_MOUSE）绝不走触摸点击路径：
+        // 否则鼠标点击会被当作一次 GUI tap 再发一次左键，表现为「点一下等于点两下」。
+        if (isMouseEvent(event) ||
+            event.getToolType(mainIndex) == MotionEvent.TOOL_TYPE_MOUSE
+        ) {
+            if (event.actionMasked == MotionEvent.ACTION_MOVE ||
+                event.actionMasked == MotionEvent.ACTION_HOVER_MOVE
+            ) {
+                if (!isGrabbing) setPointer(event.rawX, event.rawY)
             }
-            // 防止被外接鼠标触发触摸板
             return
         }
+        // 双指上下滑动 = 滚轮（对齐 FCL `InGUIEventProcessor` 的 Scroller 手势）。
+        // 创造模式物品栏、设置列表这类需要滚动的界面，触摸屏没有滚轮键也能滚到底。
+        if (event.pointerCount >= 2) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> {
+                    val y = event.getY(mainIndex)
+                    if (guiScrollLastY.isNaN()) {
+                        guiScrollLastY = y
+                    } else {
+                        guiScrollAccum += y - guiScrollLastY
+                        guiScrollLastY = y
+                        // FCL 的 FINGER_SCROLL_THRESHOLD = dp(6)
+                        val threshold = 6f * (context?.resources?.displayMetrics?.density ?: 2f)
+                        while (kotlin.math.abs(guiScrollAccum) >= threshold) {
+                            val up = guiScrollAccum < 0
+                            sendKeyEvent(if (up) MOUSE_SCROLL_UP else MOUSE_SCROLL_DOWN, true)
+                            guiScrollAccum += if (up) threshold else -threshold
+                        }
+                    }
+                }
+                MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    guiScrollLastY = Float.NaN
+                    guiScrollAccum = 0f
+                }
+            }
+            return
+        }
+
         if (MenuSetting.mouseMoveMode == MouseMoveMode.CLICK.id) {
+            // 点哪指哪：按下瞬间就定位并发左键（原先延迟 33ms，点击会落在上一个光标位置，
+            // 表现为「点滑块最上面却往下走」）。抬起立即释放，快速点按也不会丢。
             setPointer(event.getX(mainIndex), event.getY(mainIndex))
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> handler.postDelayed(clickDownRunnable, CLICK_DELAY)
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
-                    // 否则快速点按（DOWN→UP < 33ms）时按下事件被取消，鼠标左键从未按下 → 点击无效。
-                    handler.postDelayed(clickUpRunnable, CLICK_DELAY)
-                }
+                MotionEvent.ACTION_DOWN -> sendKeyEvent(MOUSE_LEFT, true)
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> sendKeyEvent(MOUSE_LEFT, false)
             }
         } else {
             // MOVE 相对移动光标（initial + delta × GUI 灵敏度），UP 仅 tap（≤100ms 且 ≤10px）点击
@@ -521,7 +530,8 @@ class GameInputHandler(
     }
 
     private fun handleGrabbedTouch(event: MotionEvent, mainIndex: Int) {
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return
+        // 鼠标事件已由 dispatchTouchEvent 的鼠标分支消费，这里再兜一层
+        if (isMouseEvent(event) || event.getToolType(mainIndex) == MotionEvent.TOOL_TYPE_MOUSE) return
         if (MenuSetting.isDisableLeftTouch && event.getX(mainIndex) <= screenWidth / 2f) {
             // 屏蔽期间基线必须跟着手指走：之前只 return 不更新基线，手指从按钮区回到右半屏的
             // 第一帧会算出「整段跨屏位移」，视角一次猛跳（真机反馈的滑到按键就闪一下）。

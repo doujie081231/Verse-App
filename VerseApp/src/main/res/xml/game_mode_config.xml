@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  游戏模式配置（AOSP GameManager 的 GameModeConfig）。
+
+  作用：声明本应用是游戏，并自行接管游戏模式干预。声明后：
+    · 系统的「可用游戏模式」会从 [standard] 扩展到 [standard, performance, battery]；
+    · Game Dashboard / 厂商游戏助手（真我游戏空间、小米游戏加速等）可以切换模式；
+    · 系统会重置 OEM 预先设置的干预项，改由下面三个 allow* 决定。
+
+  三个 allow* 一律关掉：
+    · allowGameDownscaling：缩放由 WindowManager 后缓冲实现，GLSurfaceView/SDL 画面会被
+      整体缩放，容易在部分驱动上出现黑边或错位，本项目不需要；
+    · allowGameFpsOverride：帧率由游戏自身的 options.txt 与垂直同步控制，交给系统改会被
+      覆盖成意外值；
+    · allowGameAngleDriver：渲染后端由 Verse 自己的渲染器设置决定，不能被系统强制换成 ANGLE。
+
+  结果：只保留性能/省电模式本身（驱动 Power HAL 的 GAME 模式与厂商性能调度），不改画面。
+-->
+<game-mode-config xmlns:android="http://schemas.android.com/apk/res/android"
+    android:supportsBatteryGameMode="true"
+    android:supportsPerformanceGameMode="true"
+    android:allowGameAngleDriver="false"
+    android:allowGameDownscaling="false"
+    android:allowGameFpsOverride="false" />

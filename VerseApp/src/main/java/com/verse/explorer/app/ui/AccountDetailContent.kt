@@ -231,12 +231,12 @@ fun AccountDetailContent(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFE8F5E9)) {
+                    Surface(shape = RoundedCornerShape(6.dp), color = Color(0x1A000000)) {
                         Text(
                             text = typeLabel,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF2E7D32),
+                            color = Color(0xFF1A1A1A),
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                         )
                     }
@@ -835,7 +835,7 @@ private fun BgToggleBtn(
         color = color,
         border = BorderStroke(
             2.dp,
-            if (active) Color(0xFF4A9EFF) else Color(0x4D808080)
+            if (active) Color(0xFF1A1A1A) else Color(0x33808080)
         ),
         modifier = Modifier
             .size(28.dp)

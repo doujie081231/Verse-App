@@ -52,6 +52,16 @@ object HorizonLauncher {
     fun start(context: Context) {
         // 引擎界面语言表：每次启动前确认一次（幂等，差量才写）
         runCatching { HorizonPrep.ensureLangPack(context) }
+        // 启动前快照写进 download.log：Rust 侧崩溃（引擎在 native 里直接退出）
+        // 拿不到 Java 堆栈，这条快照是唯一能还原现场的信息（反馈里的「进 Rust 一闪退」）
+        runCatching {
+            val home = HorizonPrep.home(context)
+            val so = File(context.applicationInfo.nativeLibraryDir, "libhorizon.so")
+            com.verse.explorer.core.log.DownloadLog.version(
+                "Rust 启动: home=${home.absolutePath}, ready=${HorizonPrep.isEngineReady(context)}, " +
+                    "so=${so.exists()}/${so.length()}, derived=${HorizonPrep.hasDerivedPack(context)}"
+            )
+        }
         val target = if (HorizonPrep.isEngineReady(context)) {
             dev.horizonlab.horizon.SetupActivity::class.java
         } else {

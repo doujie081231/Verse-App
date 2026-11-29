@@ -1,5 +1,6 @@
 package com.verse.explorer.launcher.renderer.config
 
+import com.verse.explorer.launcher.renderer.RendererManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -223,6 +224,25 @@ class RendererConfigTest {
 
         assertEquals(false, field?.defaultValue)
         assertTrue("兼容层是本地开关，不能写进驱动配置", field?.target is ConfigTarget.Local)
+    }
+
+    /**
+     * 真实 MobileGlues 规范的回归测试（上面都用夹具，夹具不跟着产品字段走）：
+     * - enableNoError 默认「自动」，ANGLE 默认「开」，与 ZL2 的 MG 默认一致；
+     * - multidrawOrder 必须以数组形态交给驱动——曾写成字符串，
+     *   MG 日志会刷 "'[native' is not a backend name"，整张优先表作废。
+     */
+    @Test
+    fun `MobileGlues 规范默认值与数组写盘`() {
+        val mg = RendererConfigSpecs.of(RendererManager.ID_MOBILEGLUES)!!
+        val resolved = RendererConfigResolver.resolve(mg)
+
+        assertEquals("enableNoError 默认应为自动", 0, resolved["enableNoError"])
+        assertEquals("enableANGLE 默认应为开", true, resolved["enableANGLE"])
+
+        val json = RendererConfigJson.jsonValues(mg, resolved)
+        assertTrue("multidrawOrder 必须是数组", json["multidrawOrder"] is List<*>)
+        assertEquals("enableANGLE 写盘必须是布尔", true, json["enableANGLE"])
     }
 }
 

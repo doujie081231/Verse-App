@@ -60,7 +60,33 @@
         android:hardwareAccelerated="true"
         android:largeHeap="true"
         tools:targetApi="35">
-        
+
+        <!--
+          游戏模式声明（Android 12+）：让系统与厂商游戏空间把本应用当作游戏，
+          并开放 performance / battery 两种游戏模式。
+          对应 AOSP 常量 GameManagerService.METADATA_GAME_MODE_CONFIG。
+        -->
+        <meta-data
+            android:name="android.game_mode_config"
+            android:resource="@xml/game_mode_config" />
+        <!--
+          后备声明：部分 ROM 不解析上面的 XML，只读这几个布尔 meta-data
+          （AOSP GamePackageConfiguration 的后备路径）。
+          与 XML 保持一致：模式开放，三种干预全部关闭。
+        -->
+        <meta-data
+            android:name="com.android.app.gamemode.performance.enabled"
+            android:value="true" />
+        <meta-data
+            android:name="com.android.app.gamemode.battery.enabled"
+            android:value="true" />
+        <meta-data
+            android:name="com.android.graphics.intervention.wm.allowDownscale"
+            android:value="false" />
+        <meta-data
+            android:name="com.android.graphics.intervention.angle.allowAngle"
+            android:value="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

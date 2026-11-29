@@ -46,12 +46,18 @@ object MenuSetting {
         const val SHOW_LOG = "showLog"
         const val AUTO_SHOW_LOG = "autoShowLog"
         const val PERFORMANCE_MODE = "performanceMode"
+        // 系统级游戏模式（GameManager.setGameState）：让系统把本次运行认作游戏会话，
+        // 驱动 Power HAL 的 GAME 模式与厂商性能调度。默认开，可在游戏内控制面板关掉。
+        const val GAME_MODE = "gameMode"
         const val MENU_POSITION_X = "menuPositionX"
         const val MENU_POSITION_Y = "menuPositionY"
         const val DISABLE_GESTURE = "disableGesture"
         const val DISABLE_BE_GESTURE = "disableBEGesture"
         const val GESTURE_MODE = "gestureMode"
         const val DISABLE_LEFT_TOUCH = "disableLeftTouch"
+        // 完全屏蔽触摸屏输入（只保留鼠标/键盘/手柄）。对齐 FCL「角色扮演外接鼠标」场景：
+        // 蓝牙 HID 鼠标在部分 ROM 上会同时产生触摸事件，导致一次点击被当成两次。
+        const val DISABLE_TOUCH_INPUT = "disableTouchInput"
         const val ENABLE_GYROSCOPE = "enableGyroscope"
         const val INVERT_GYROSCOPE = "invertGyroscope"
         const val GYROSCOPE_SENSITIVITY = "gyroscopeSensitivity"
@@ -115,12 +121,16 @@ object MenuSetting {
     var isShowLog: Boolean = false
     var isAutoShowLog: Boolean = false
     var isPerformanceMode: Boolean = false
+    /** 是否向系统上报游戏会话（Android 12+ GameManager）。 */
+    var isGameMode: Boolean = true
     var menuPositionX: Double = 0.5
     var menuPositionY: Double = 0.5
     var isDisableGesture: Boolean = false
     var isDisableBEGesture: Boolean = false
     var gestureMode: Int = 0          // GestureMode.BUILD
     var isDisableLeftTouch: Boolean = false
+    /** 完全屏蔽触摸屏输入：外接鼠标/键盘时避免触摸事件与鼠标事件重复触发 */
+    var isDisableTouchInput: Boolean = false
     var isEnableGyroscope: Boolean = false
     var isInvertGyroscope: Boolean = false
     var gyroscopeSensitivity: Int = 25
@@ -228,12 +238,14 @@ object MenuSetting {
         isShowLog = obj[Key.SHOW_LOG]?.asBoolean ?: false
         isAutoShowLog = obj[Key.AUTO_SHOW_LOG]?.asBoolean ?: false
         isPerformanceMode = obj[Key.PERFORMANCE_MODE]?.asBoolean ?: false
+        isGameMode = obj[Key.GAME_MODE]?.asBoolean ?: true
         menuPositionX = obj[Key.MENU_POSITION_X]?.asDouble ?: 0.5
         menuPositionY = obj[Key.MENU_POSITION_Y]?.asDouble ?: 0.5
         isDisableGesture = obj[Key.DISABLE_GESTURE]?.asBoolean ?: false
         isDisableBEGesture = obj[Key.DISABLE_BE_GESTURE]?.asBoolean ?: false
         gestureMode = obj[Key.GESTURE_MODE]?.asInt ?: 0
         isDisableLeftTouch = obj[Key.DISABLE_LEFT_TOUCH]?.asBoolean ?: false
+        isDisableTouchInput = obj[Key.DISABLE_TOUCH_INPUT]?.asBoolean ?: false
         isEnableGyroscope = obj[Key.ENABLE_GYROSCOPE]?.asBoolean ?: false
         isInvertGyroscope = obj[Key.INVERT_GYROSCOPE]?.asBoolean ?: false
         // 灵敏度上限收敛到 100：旧配置里存过 1000 等越界值，换算后转速高到不可用
@@ -290,12 +302,14 @@ object MenuSetting {
             addProperty(Key.SHOW_LOG, isShowLog)
             addProperty(Key.AUTO_SHOW_LOG, isAutoShowLog)
             addProperty(Key.PERFORMANCE_MODE, isPerformanceMode)
+            addProperty(Key.GAME_MODE, isGameMode)
             addProperty(Key.MENU_POSITION_X, menuPositionX)
             addProperty(Key.MENU_POSITION_Y, menuPositionY)
             addProperty(Key.DISABLE_GESTURE, isDisableGesture)
             addProperty(Key.DISABLE_BE_GESTURE, isDisableBEGesture)
             addProperty(Key.GESTURE_MODE, gestureMode)
             addProperty(Key.DISABLE_LEFT_TOUCH, isDisableLeftTouch)
+            addProperty(Key.DISABLE_TOUCH_INPUT, isDisableTouchInput)
             addProperty(Key.ENABLE_GYROSCOPE, isEnableGyroscope)
             addProperty(Key.INVERT_GYROSCOPE, isInvertGyroscope)
             addProperty(Key.GYROSCOPE_SENSITIVITY, gyroscopeSensitivity)

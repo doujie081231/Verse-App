@@ -3,6 +3,7 @@ package com.verse.explorer.launcher.renderer.config
 import android.content.Context
 import android.util.Log
 import com.verse.explorer.launcher.renderer.RendererManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -186,7 +187,15 @@ object RendererConfigSupport {
     private fun toJson(values: Map<String, Any?>): String {
         val json = JSONObject()
         for ((key, value) in values) {
-            if (value != null) json.put(key, value)
+            when (value) {
+                null -> {}
+                // 数组型配置（如 multidrawOrder）必须写成真正的 JSON 数组：
+                // 直接 put(List) 会落成 "[native, multiindirect, ...]" 这样的字符串，
+                // MG 读到的是一串非法 backend 名（日志：'[native' is not a backend name），
+                // 整张优先级表因此作废。
+                is List<*> -> json.put(key, JSONArray(value))
+                else -> json.put(key, value)
+            }
         }
         return json.toString(2)
     }

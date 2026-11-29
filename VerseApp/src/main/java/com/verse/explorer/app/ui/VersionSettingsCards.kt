@@ -342,50 +342,14 @@ internal fun VersionConfigContent(
                     settings.renderer,
                     rendererChoices
                 ) { onUpdate { s -> s.copy(renderer = it) } }
-                // 可配置渲染器（目前是 MobileGlues）才显示参数入口；
-                // 「跟随全局」时按全局选中的渲染器判断，避免入口时有时无。
-                val effectiveRendererId = settings.renderer.ifBlank { SettingsRepository.getRenderer() }
-                val effectiveRenderer = remember(effectiveRendererId) {
-                    RendererManager.getRendererById(context, effectiveRendererId)
-                }
-                val rendererSpec = remember(effectiveRendererId) {
-                    RendererConfigSpecs.of(effectiveRendererId)
-                }
-                if (effectiveRenderer != null && rendererSpec != null) {
-                    var showRendererConfig by remember { mutableStateOf(false) }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "渲染器配置",
-                                fontSize = 13.sp,
-                                color = VerseColors.PcTextPrimary
-                            )
-                            Text(
-                                "调整 ${effectiveRenderer.displayName} 的驱动参数，下次启动生效",
-                                fontSize = 11.sp,
-                                color = VerseColors.PcTextMuted
-                            )
-                        }
-                        PcButton(
-                            "配置",
-                            onClick = { showRendererConfig = true },
-                            variant = PcButtonVariant.SECONDARY
-                        )
-                    }
-                    if (showRendererConfig) {
-                        RendererConfigDialog(
-                            rendererId = rendererSpec.rendererId,
-                            rendererName = effectiveRenderer.displayName,
-                            versionId = versionId,
-                            onDismiss = { showRendererConfig = false }
-                        )
-                    }
-                }
+                // 渲染器驱动参数统一在「启动器设置 → 渲染器」处配置（反馈要求从版本设置移出），
+                // 这里只保留一句说明，避免两个入口改同一份全局配置造成误解
+                Text(
+                    "渲染器驱动参数已移到「启动器设置 → 渲染器」中统一配置",
+                    fontSize = 11.sp,
+                    color = VerseColors.PcTextMuted,
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
                 PcDropdownRow(
                     "Vulkan 驱动器",
                     if (settings.vkDriverSystem) "system" else "turnip",

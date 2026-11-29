@@ -3,6 +3,7 @@ package com.verse.explorer.app.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,7 +61,9 @@ import com.verse.explorer.app.ui.components.EdgeDirection
 import com.verse.explorer.app.ui.components.IconTextButton
 import com.verse.explorer.app.ui.components.MarqueeText
 import com.verse.explorer.app.ui.components.ModpackImportFlow
+import com.verse.explorer.app.ui.components.PcTextInput
 import com.verse.explorer.app.ui.components.ScalingLabel
+import com.verse.explorer.app.ui.components.VerseAlertDialog
 import com.verse.explorer.app.ui.components.fadeEdge
 import com.verse.explorer.app.ui.home.VersionOrderStore
 import com.verse.explorer.app.ui.theme.VerseColors
@@ -248,7 +252,8 @@ fun InstalledVersionsScreen(navController: NavHostController) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "返回",
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(20.dp),
+                    tint = VerseColors.PcTextPrimary
                 )
             }
             IconButton(
@@ -258,13 +263,14 @@ fun InstalledVersionsScreen(navController: NavHostController) {
                 Icon(
                     Icons.Filled.Home,
                     contentDescription = "主页",
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(20.dp),
+                    tint = VerseColors.PcTextPrimary
                 )
             }
             MarqueeText(
                 modifier = Modifier.weight(1f),
                 text = "版本列表",
-                style = MaterialTheme.typography.titleMedium
+                style = MaterialTheme.typography.titleMedium.copy(color = VerseColors.PcTextPrimary)
             )
         }
 
@@ -310,7 +316,12 @@ fun InstalledVersionsScreen(navController: NavHostController) {
             BackgroundCard(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
+                    .fillMaxHeight(),
+                colors = CardDefaults.cardColors(
+                    containerColor = VerseColors.PcBgCard,
+                    contentColor = VerseColors.PcTextPrimary
+                ),
+                border = BorderStroke(1.dp, VerseColors.PcBorder)
             ) {
                 Row(
                     modifier = Modifier
@@ -461,6 +472,8 @@ fun InstalledVersionsScreen(navController: NavHostController) {
                                         onSelected = {
                                             SettingsRepository.setCustomSetting("last_version", version.id)
                                             currentLaunchVersionId = version.id
+                                            // 选中即生效：直接回主页，主页会重读 last_version 刷新当前版本卡片
+                                            navigateToTab(navController, Screen.Home.route)
                                         },
                                         onSettingsClick = {
                                             navController.navigate("version_settings/${version.id}")
@@ -520,73 +533,56 @@ fun InstalledVersionsScreen(navController: NavHostController) {
     }
 
     if (showDeleteConfirm != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = null },
-            containerColor = cardColor(),
-            titleContentColor = onCardColor(),
-            shape = MaterialTheme.shapes.large,
-            title = { Text("删除版本", style = MaterialTheme.typography.titleLarge) },
-            text = { Text("确定要删除 Minecraft ${showDeleteConfirm} 吗？此操作不可撤销。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val id = showDeleteConfirm!!
-                        val removed = viewModel.deleteVersion(id)
-                        if (removed) {
-                            VersionMetaRepository.remove(context, id)
-                            toast(context, "已删除 $id")
-                        } else {
-                            // 目录被占用时改名失败：不能假装删掉了，否则用户重下会撞「版本已存在」
-                            toast(context, "删除失败：版本目录被占用，请关闭游戏后重试")
-                        }
-                        showDeleteConfirm = null
-                    }
-                ) { Text("删除") }
+        VerseAlertDialog(
+            title = "删除版本",
+            message = "确定要删除 Minecraft ${showDeleteConfirm} 吗？此操作不可撤销。",
+            confirmText = "删除",
+            danger = true,
+            onConfirm = {
+                val id = showDeleteConfirm!!
+                val removed = viewModel.deleteVersion(id)
+                if (removed) {
+                    VersionMetaRepository.remove(context, id)
+                    toast(context, "已删除 $id")
+                } else {
+                    // 目录被占用时改名失败：不能假装删掉了，否则用户重下会撞「版本已存在」
+                    toast(context, "删除失败：版本目录被占用，请关闭游戏后重试")
+                }
+                showDeleteConfirm = null
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = null }) { Text("取消") }
-            }
+            onDismiss = { showDeleteConfirm = null }
         )
     }
 
     // 重命名版本：目录、版本 json 文件名与 json 内 id 字段、当前选中记录、元数据一并迁移
     renameTarget?.let { oldId ->
-        AlertDialog(
-            onDismissRequest = { renameTarget = null },
-            containerColor = cardColor(),
-            titleContentColor = onCardColor(),
-            shape = MaterialTheme.shapes.large,
-            title = { Text("重命名版本", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                OutlinedTextField(
+        VerseAlertDialog(
+            title = "重命名版本",
+            message = "只改动版本名，文件与存档不受影响。",
+            confirmText = "确定",
+            onConfirm = {
+                val newId = renameText.trim()
+                if (newId.isNotEmpty() && newId != oldId && runCatching {
+                        renameVersion(context, oldId, newId)
+                    }.isSuccess
+                ) {
+                    if (settingsLastVersion() == oldId) {
+                        SettingsRepository.setCustomSetting("last_version", newId)
+                    }
+                    if (currentLaunchVersionId == oldId) currentLaunchVersionId = newId
+                    VersionMetaRepository.rename(context, oldId, newId)
+                    viewModel.loadLocalVersions()
+                }
+                metaVersion++
+                renameTarget = null
+            },
+            onDismiss = { renameTarget = null },
+            body = {
+                PcTextInput(
                     value = renameText,
                     onValueChange = { v -> renameText = v.filter { c -> !c.isWhitespace() }.take(64) },
-                    label = { Text("新名称") },
-                    singleLine = true
+                    modifier = Modifier.fillMaxWidth()
                 )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val newId = renameText.trim()
-                        if (newId.isNotEmpty() && newId != oldId && runCatching {
-                                renameVersion(context, oldId, newId)
-                            }.isSuccess
-                        ) {
-                            if (settingsLastVersion() == oldId) {
-                                SettingsRepository.setCustomSetting("last_version", newId)
-                            }
-                            if (currentLaunchVersionId == oldId) currentLaunchVersionId = newId
-                            VersionMetaRepository.rename(context, oldId, newId)
-                            viewModel.loadLocalVersions()
-                        }
-                        metaVersion++
-                        renameTarget = null
-                    }
-                ) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text("取消") }
             }
         )
     }
@@ -594,42 +590,30 @@ fun InstalledVersionsScreen(navController: NavHostController) {
     // 清理游戏文件：只清理下载残留与缺少版本 json 的孤立版本目录，逐项列出后再删
     cleanupPlan?.let { plan ->
         val total = plan.residue.size + plan.orphanVersions.size
-        AlertDialog(
-            onDismissRequest = { cleanupPlan = null },
-            containerColor = cardColor(),
-            titleContentColor = onCardColor(),
-            shape = MaterialTheme.shapes.large,
-            title = { Text("清理游戏文件", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Text(
-                    if (total == 0) {
-                        "没有可清理的文件"
-                    } else {
-                        buildString {
-                            append("将删除 ${plan.residue.size} 项下载残留（.part / .tmp / 分块缓存）")
-                            if (plan.orphanVersions.isNotEmpty()) {
-                                append("，以及 ${plan.orphanVersions.size} 个缺少版本 json 的版本目录：")
-                                append(plan.orphanVersions.take(8).joinToString("、") { it.name })
-                            }
-                        }
+        VerseAlertDialog(
+            title = "清理游戏文件",
+            message = if (total == 0) {
+                "没有可清理的文件"
+            } else {
+                buildString {
+                    append("将删除 ${plan.residue.size} 项下载残留（.part / .tmp / 分块缓存）")
+                    if (plan.orphanVersions.isNotEmpty()) {
+                        append("，以及 ${plan.orphanVersions.size} 个缺少版本 json 的版本目录：")
+                        append(plan.orphanVersions.take(8).joinToString("、") { it.name })
                     }
-                )
+                }
             },
-            confirmButton = {
-                TextButton(
-                    enabled = total > 0,
-                    onClick = {
-                        plan.residue.forEach { runCatching { it.deleteRecursively() } }
-                        plan.orphanVersions.forEach { runCatching { it.deleteRecursively() } }
-                        toast(context, "已清理 $total 项")
-                        cleanupPlan = null
-                        viewModel.loadLocalVersions()
-                    }
-                ) { Text("清理") }
+            confirmText = "清理",
+            confirmEnabled = total > 0,
+            danger = true,
+            onConfirm = {
+                plan.residue.forEach { runCatching { it.deleteRecursively() } }
+                plan.orphanVersions.forEach { runCatching { it.deleteRecursively() } }
+                toast(context, "已清理 $total 项")
+                cleanupPlan = null
+                viewModel.loadLocalVersions()
             },
-            dismissButton = {
-                TextButton(onClick = { cleanupPlan = null }) { Text("取消") }
-            }
+            onDismiss = { cleanupPlan = null }
         )
     }
 }

@@ -80,8 +80,9 @@ internal fun TopNavBar(
                 showLabel = active,
                 onClick = {
                     when {
-                        // 收起态下点当前这一项：展开
-                        collapsed && active -> collapsed = false
+                        // 当前页签：只切换整条的展开/收起，不再触发导航。
+                        // 否则会在同一页上再走一次「清栈 + 重建」，视觉上像重进了一次页面。
+                        active -> collapsed = !collapsed
                         // 其它情况：切页面并收起，只留新页面对应的入口
                         else -> {
                             collapsed = true

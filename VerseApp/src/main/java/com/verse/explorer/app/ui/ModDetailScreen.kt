@@ -55,18 +55,24 @@ import com.verse.explorer.app.ui.components.applyTaskEvent
 import com.verse.explorer.app.ui.components.withFixedStageRows
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
+import com.verse.explorer.app.ui.components.VerseAlertDialog
 import com.verse.explorer.app.ui.components.VerseVersionItem
-import com.verse.explorer.app.ui.components.VersionPickerDialog
+import com.verse.explorer.app.ui.components.InstallDependencyItem
+import com.verse.explorer.app.ui.components.ResourceInstallDialog
 import com.verse.explorer.app.ui.components.VersionNamingDialog
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.core.config.GameConfig
 import com.verse.explorer.core.install.modpack.ModpackInstallCancelledException
 import com.verse.explorer.core.install.modpack.ModpackInstaller
 import com.verse.explorer.core.install.modpack.ModpackTaskEvent
+import com.verse.explorer.core.resource.DependencyEdge
+import com.verse.explorer.core.resource.DependencyGraph
+import com.verse.explorer.core.resource.ModJarInspector
 import com.verse.explorer.core.resource.ResourceDetail
 import com.verse.explorer.core.resource.ResourceRepository
 import com.verse.explorer.core.resource.McVersionGroups
 import com.verse.explorer.core.resource.ResourceVersion
+import com.verse.explorer.core.resource.VersionRecommender
 import com.verse.explorer.core.util.FileUtils
 import com.verse.explorer.core.version.MinecraftVersion
 import com.verse.explorer.core.version.VersionManager
@@ -177,17 +183,23 @@ fun ModDetailScreen(
     val modpackInstalling by ModpackInstallSession.installing.collectAsState()
     val downloading = hasRunningDownload || modpackInstalling
 
-    var showVersionPicker by remember { mutableStateOf(false) }
+    // 安装对话框（对齐 ZL2）：左侧依赖清单 + 右侧游戏版本，确认后一起安装
+    var showInstallDialog by remember { mutableStateOf(false) }
     var showNoVersionsWarning by remember { mutableStateOf(false) }
-    // 模组下载完成后的前置提示（只处理必要前置，确认后与主模组一起入队）
-    var showDepPrompt by remember { mutableStateOf(false) }
-    var pendingDepPlanned by remember { mutableStateOf<List<DepPlanItem>>(emptyList()) }
-    var pendingDepTargetIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var installDependencyItems by remember { mutableStateOf<List<InstallDependencyItem>>(emptyList()) }
     // 下载完成卡片：列出本次装进去的模组（图标 + 名称 + 文件名），替代原来的 Toast
     var resultCards by remember { mutableStateOf<List<InstallCard>>(emptyList()) }
     var installedVersions by remember { mutableStateOf<List<MinecraftVersion>>(emptyList()) }
 
-    var pickerMode by remember { mutableStateOf("main") }
+    // 版本推荐要用本地版本判断「适配当前版本」，进页面就加载，不等用户点安装
+    LaunchedEffect(Unit) {
+        if (installedVersions.isEmpty()) {
+            installedVersions = withContext(Dispatchers.IO) {
+                VersionManager(GameConfig.getGameDir(context)).getLocalVersions()
+            }
+        }
+    }
+
 
     // ===== 整合包下载/安装弹窗状态（已提升为 ModpackInstallSession，可最小化后从小窗恢复） =====
     val modpackState by ModpackInstallSession.state.collectAsState()
@@ -498,67 +510,6 @@ fun ModDetailScreen(
         startModpackInstall(ver, name)
     }
 
-    /**
-     * 模组/材质包/光影包等先弹出版本选择卡片，
-     * 确认后安装到所选版本的对应文件夹（隔离安装，不写全局目录）。
-     */
-    fun beginInstall() {
-        if (downloading) return
-        // 版本/整合包下载期间禁止其他下载（独占规则）
-        if (!DownloadCenter.canStart(exclusive = false)) {
-            Toast.makeText(context, "版本/整合包下载中，暂时无法进行其他下载", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (selectedVersion == null) return
-        if (projectType == "modpack") {
-            showModpackNamingDialog = true
-            return
-        }
-        pickerMode = "main"
-        scope.launch {
-            installedVersions = withContext(Dispatchers.IO) {
-                VersionManager(GameConfig.getGameDir(context)).getLocalVersions()
-            }
-            if (installedVersions.isEmpty()) {
-                showNoVersionsWarning = true
-            } else {
-                showVersionPicker = true
-            }
-        }
-    }
-
-    /**
-     * 先弹出版本选择卡片，再把全部必需前置安装到所选版本的 mods 文件夹。
-     */
-    fun beginInstallDeps() {
-        if (downloading) return
-        // 版本/整合包下载期间禁止其他下载（独占规则）
-        if (!DownloadCenter.canStart(exclusive = false)) {
-            Toast.makeText(context, "版本/整合包下载中，暂时无法进行其他下载", Toast.LENGTH_SHORT).show()
-            return
-        }
-        // 与展示侧同一套合并规则：只要有一个版本把该项目标为必需，就按必需处理。
-        // 原先 distinctBy 取首个元素，若首个体现在其他版本里被标成 optional 就会漏装。
-        val flatDeps = versions.flatMap { it.dependencies }.filter { it.projectId.isNotBlank() }
-        val requiredIds = flatDeps.filter { it.type == "required" }.map { it.projectId }.toSet()
-        val deps = flatDeps.distinctBy { it.projectId }.filter { it.projectId in requiredIds }
-        if (deps.isEmpty()) {
-            Toast.makeText(context, "没有需要安装的前置模组", Toast.LENGTH_SHORT).show()
-            return
-        }
-        scope.launch {
-            installedVersions = withContext(Dispatchers.IO) {
-                VersionManager(GameConfig.getGameDir(context)).getLocalVersions()
-            }
-            if (installedVersions.isEmpty()) {
-                showNoVersionsWarning = true
-            } else {
-                pickerMode = "deps"
-                showVersionPicker = true
-            }
-        }
-    }
-
     /** 判断目标版本的 folder 目录下是否已有同名（且同 SHA1，若已知）文件 */
     fun isFileInstalledInTargets(
         versionsDir: File,
@@ -604,61 +555,77 @@ fun ModDetailScreen(
         return intersected.firstOrNull { v -> v.loaders.any { it in rootLoaders } } ?: intersected.firstOrNull()
     }
 
-    /** 必需前置（合并所有版本标签里标成 required 的项目，避免漏装） */
-    fun requiredDeps(): List<com.verse.explorer.core.resource.ResourceDependency> {
-        @Suppress("UNCHECKED_CAST")
-        val flat = versions.flatMap { it.dependencies }.filter { it.projectId.isNotBlank() }
-        val requiredIds = flat.filter { it.type == "required" }.map { it.projectId }.toSet()
-        return flat.distinctBy { it.projectId }.filter { it.projectId in requiredIds }
+    /**
+     * 解析安装对话框里的依赖清单。
+     *
+     * 依赖来源优先取「当前选中的那个版本」自己的 dependencies（ZL2 同做法），
+     * 该版本没标注时回退到页面上聚合的清单，避免老版本元数据缺失时整块空白。
+     * 「已安装」按目标版本 mods 目录里的 ModID 判定，已装的项目默认不勾选。
+     */
+    suspend fun loadInstallDependencies(): List<InstallDependencyItem> {
+        if (projectType != "mod") return emptyList()
+        val ver = selectedVersion ?: return emptyList()
+        val edges = ver.dependencies
+            .takeIf { it.isNotEmpty() }
+            ?.map { DependencyEdge(it.projectId, it.versionId, it.source.ifBlank { source }, it.type) }
+            ?: deps.map { DependencyEdge(it.projectId, it.versionId, it.source, it.type) }
+        val groups = DependencyGraph.group(edges)
+        val roots = groups.required + groups.optional
+        if (roots.isEmpty()) return emptyList()
+
+        // 以最近使用的版本目录为探针判断「已安装」，与对话框默认勾选的版本一致
+        val probe = installedVersions.firstOrNull {
+            it.id == SettingsRepository.getCustomSetting("last_version")
+        } ?: installedVersions.firstOrNull()
+        val installedIds = installedModIdsOf(listOfNotNull(probe))
+
+        return roots.map { edge ->
+            val info = depDetails[edge.projectId]
+                ?: runCatching { repository.getDetail(edge.projectId, edge.source) }.getOrNull()
+            val slugId = ModJarInspector.normalize(info?.slug.orEmpty())
+            InstallDependencyItem(
+                projectId = edge.projectId,
+                source = edge.source,
+                versionId = edge.versionId,
+                type = edge.type,
+                title = info?.title?.takeIf { it.isNotBlank() } ?: edge.projectId,
+                summary = info?.description.orEmpty(),
+                iconUrl = info?.iconUrl,
+                downloads = info?.downloads ?: 0L,
+                loaders = info?.loaders.orEmpty(),
+                installed = slugId.isNotEmpty() && slugId in installedIds,
+                available = info != null
+            )
+        }
     }
 
     /**
-     * 模组本体下载完成后：解析必要前置，过滤已装/已入队，仍有剩余则弹确认框。
-     * 只处理 required，不自动勾选 optional。
-     * 弹窗里按模组卡片展示（图标 + 名称 + 文件名），不再是一串纯文本。
+     * 打开安装对话框（对齐 ZL2 `DownloadDialog`）：
+     * 先把依赖项目信息解析好，再一次性展示「依赖清单 + 游戏版本选择」，
+     * 确认后才开始下载，避免了「先下载本体、再事后问前置」的两段式交互。
      */
-    fun maybePromptDeps(targets: List<MinecraftVersion>) {
-        if (targets.isEmpty()) return
+    fun beginInstall() {
+        if (downloading) return
+        // 版本/整合包下载期间禁止其他下载（独占规则）
+        if (!DownloadCenter.canStart(exclusive = false)) {
+            Toast.makeText(context, "版本/整合包下载中，暂时无法进行其他下载", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (selectedVersion == null) return
+        if (projectType == "modpack") {
+            showModpackNamingDialog = true
+            return
+        }
         scope.launch {
-            val deps = requiredDeps()
-            if (deps.isEmpty()) return@launch
-            val versionsDir = GameConfig.getVersionsDir(GameConfig.getGameDir(context))
-            val installedIds = withContext(Dispatchers.IO) { installedModIdsOf(targets) }
-            val planned = mutableListOf<DepPlanItem>()
-            val seen = mutableSetOf<String>()
-            for (d in deps) {
-                // 依赖详情用于卡片（标题/图标）和 ModID 判定；描述页还没拉到就现取
-                val info = depDetails[d.projectId]
-                    ?: runCatching { repository.getDetail(d.projectId, d.source) }.getOrNull()
-                // 目标版本里已经有这个模组（ModID / slug 命中）→ 不再提示、不再装第二份
-                val slugId = com.verse.explorer.core.resource.ModJarInspector.normalize(info?.slug.orEmpty())
-                if (slugId.isNotEmpty() && slugId in installedIds) continue
-                val ver = runCatching { pickCompatible(repository.getVersions(d.projectId, d.source)) }.getOrNull()
-                val primary = ver?.primaryFile ?: ver?.files?.firstOrNull()
-                if (ver == null || primary == null || primary.url.isBlank()) continue
-                val safeName = primary.filename.ifBlank { "${ver.id}.jar" }
-                    .replace(Regex("""[^a-zA-Z0-9._\-]"""), "_")
-                if (!seen.add("$safeName:${primary.sha1}")) continue
-                if (isFileInstalledInTargets(versionsDir, targets, "mods", safeName, primary.sha1)) continue
-                val key = "dep:${projectId}:${d.projectId}"
-                if (DownloadCenter.findByKey(key) != null) continue
-                planned.add(
-                    DepPlanItem(
-                        key = key,
-                        version = ver,
-                        title = info?.title?.takeIf { it.isNotBlank() } ?: d.projectId,
-                        iconUrl = info?.iconUrl,
-                        filename = safeName
-                    )
-                )
+            installedVersions = withContext(Dispatchers.IO) {
+                VersionManager(GameConfig.getGameDir(context)).getLocalVersions()
             }
-            if (planned.isEmpty()) return@launch
-            pendingDepPlanned = planned
-            pendingDepTargetIds = targets.map { it.id }
-            // 完成卡片先收起：前置确认弹窗要在最上层，避免两个 Dialog 叠在一起
-            downloadResult = null
-            resultCards = emptyList()
-            showDepPrompt = true
+            if (installedVersions.isEmpty()) {
+                showNoVersionsWarning = true
+                return@launch
+            }
+            installDependencyItems = withContext(Dispatchers.IO) { loadInstallDependencies() }
+            showInstallDialog = true
         }
     }
 
@@ -700,89 +667,84 @@ fun ModDetailScreen(
     }
 
     /**
-     * 将全部必需前置模组安装到选中的版本（隔离安装到各版本的 mods 文件夹）：
-     * 依赖逐项解析后去重（项目 id + 本地文件名 + 本地已装文件 SHA1），再逐项
-     * 提交到下载中心并发下载（各自独立进度），不再串行阻塞。
+     * 安装用户在对话框里勾选的依赖（对齐 ZL2 `downloadDependenciesForVersions`）：
+     * 递归展开前置的前置，去重后逐项提交到下载中心，各自独立进度。
+     * 解析不到适配版本的依赖只汇总提示，不阻断其他依赖的安装。
      */
-    fun startDepsForVersions(targetVersions: List<MinecraftVersion>) {
-        if (downloading || targetVersions.isEmpty()) return
+    fun submitSelectedDeps(
+        selected: List<InstallDependencyItem>,
+        targetVersions: List<MinecraftVersion>
+    ) {
+        if (selected.isEmpty() || targetVersions.isEmpty()) return
         val versionIds = targetVersions.map { it.id }
+        val versionsDir = GameConfig.getVersionsDir(GameConfig.getGameDir(context))
         scope.launch {
-            val deps = requiredDeps()
-            if (deps.isEmpty()) {
-                Toast.makeText(context, "没有需要安装的前置模组", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            val versionsDir = GameConfig.getVersionsDir(GameConfig.getGameDir(context))
-            val installedIds = withContext(Dispatchers.IO) { installedModIdsOf(targetVersions) }
-            val planned = mutableListOf<DepPlanItem>()
-            val seenFileKeys = mutableSetOf<String>()
-            var skippedInstalled = 0
-            var resolveFailed = 0
-            for (d in deps) {
-                val info = depDetails[d.projectId]
-                    ?: runCatching { repository.getDetail(d.projectId, d.source) }.getOrNull()
-                // 已有同 ModID / slug 的模组 → 跳过（不算失败，计入「已安装」）
-                val slugId = com.verse.explorer.core.resource.ModJarInspector.normalize(info?.slug.orEmpty())
-                if (slugId.isNotEmpty() && slugId in installedIds) {
-                    skippedInstalled++
-                    continue
-                }
-                val ver = runCatching { pickCompatible(repository.getVersions(d.projectId, d.source)) }.getOrNull()
-                val primary = ver?.primaryFile ?: ver?.files?.firstOrNull()
-                if (ver == null || primary == null || primary.url.isBlank()) {
-                    resolveFailed++
-                    continue
-                }
-                val safeName = (primary.filename.ifBlank { "${ver.id}.jar" })
-                    .replace(Regex("""[^a-zA-Z0-9._\-]"""), "_")
-                if (!seenFileKeys.add("$safeName:${primary.sha1}")) continue
-                if (isFileInstalledInTargets(versionsDir, targetVersions, "mods", safeName, primary.sha1)) {
-                    skippedInstalled++
-                    continue
-                }
-                planned.add(
-                    DepPlanItem(
-                        key = "dep:$projectId:${d.projectId}",
-                        version = ver,
-                        title = info?.title?.takeIf { it.isNotBlank() } ?: d.projectId,
-                        iconUrl = info?.iconUrl,
-                        filename = safeName
-                    )
+            // 解析依赖图要发网络请求，放到 IO；提交下载任务回到主线程
+            val prepared = withContext(Dispatchers.IO) {
+                val installedIds = installedModIdsOf(targetVersions)
+                val plan = DependencyGraph.expand(
+                    roots = selected.map {
+                        DependencyEdge(it.projectId, it.versionId, it.source, it.type)
+                    },
+                    lookup = { pid, src -> repository.getVersions(pid, src) },
+                    pick = { pickCompatible(it) },
+                    // 递归出来的子依赖没有详情可查，用归一化后的项目 id 直接比对 ModID
+                    isInstalled = { pid -> ModJarInspector.normalize(pid) in installedIds }
                 )
+                val planned = plan.items
+                    .filterNot { pd ->
+                        isFileInstalledInTargets(versionsDir, targetVersions, "mods", pd.fileName, pd.sha1)
+                    }
+                    .map { pd ->
+                        val info = depDetails[pd.projectId]
+                            ?: runCatching { repository.getDetail(pd.projectId, pd.source) }.getOrNull()
+                        DepPlanItem(
+                            key = "dep:$projectId:${pd.projectId}",
+                            version = pd.version,
+                            title = info?.title?.takeIf { it.isNotBlank() } ?: pd.projectId,
+                            iconUrl = info?.iconUrl,
+                            filename = pd.fileName
+                        )
+                    }
+                planned to plan
             }
+            val planned = prepared.first.filter { DownloadCenter.findByKey(it.key) == null }
+            val plan = prepared.second
+            val resolveFailed = plan.failures.size
 
             if (planned.isEmpty()) {
-                val msg = buildString {
-                    if (skippedInstalled > 0) append("前置模组均已安装")
-                    else if (resolveFailed > 0) append("前置模组解析失败")
-                    else append("没有需要安装的前置模组")
+                val msg = when {
+                    resolveFailed > 0 -> "前置模组解析失败：$resolveFailed 个"
+                    plan.items.isNotEmpty() -> "前置模组均已安装，无需重复下载"
+                    else -> "没有需要安装的前置模组"
                 }
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            downloadDone = false
-            downloadError = null
-            downloadText = "准备安装前置模组..."
+
+            downloadText = "下载前置模组..."
             submitDepDownloads(planned, versionIds) { installed, failed ->
                 downloadText = ""
-                resultCards = installed.map { InstallCard(it.title, it.filename, it.iconUrl) }
-                downloadDone = failed == 0
-                val extra = buildString {
-                    if (skippedInstalled > 0) append("（已跳过 $skippedInstalled 个已安装）")
-                    if (resolveFailed > 0) append("（$resolveFailed 个解析失败）")
+                val failedTotal = failed + resolveFailed
+                resultCards = resultCards + installed.map {
+                    InstallCard(it.title, it.filename, it.iconUrl)
                 }
                 downloadResult = when {
-                    failed > 0 -> false to "前置模组：成功 ${installed.size} 个，失败 $failed 个$extra"
-                    installed.isEmpty() -> true to "前置模组均已安装，无需重复下载$extra"
-                    else -> true to "前置模组已安装到 ${versionIds.size} 个版本$extra"
+                    failedTotal > 0 -> false to "前置模组：成功 ${installed.size} 个，失败 $failedTotal 个"
+                    else -> true to "已安装 ${installed.size} 个前置模组"
                 }
             }
         }
     }
 
-    /** 安装到选中的多个版本：提交到下载中心，页面退出不中断 */
-    fun startDownloadForVersions(targetVersions: List<MinecraftVersion>) {
+    /**
+     * 安装到选中的多个版本：先装本体，成功后再装用户在对话框里勾选的依赖。
+     * 全部提交到下载中心，页面退出不中断。
+     */
+    fun startDownloadForVersions(
+        targetVersions: List<MinecraftVersion>,
+        selectedDeps: List<InstallDependencyItem> = emptyList()
+    ) {
         val ver = selectedVersion ?: return
         if (targetVersions.isEmpty()) return
         // 版本/整合包下载期间禁止其他下载（独占规则）
@@ -823,8 +785,8 @@ fun ModDetailScreen(
                             )
                         )
                         downloadResult = true to "已安装到 ${targetVersions.size} 个版本"
-                        // 本体装完后若还有未装/未入队的必要前置，询问是否一起下载
-                        if (projectType == "mod") maybePromptDeps(targetVersions)
+                        // 本体装完后接着装对话框里勾选的前置（含递归展开的前置的前置）
+                        submitSelectedDeps(selectedDeps, targetVersions)
                     } else if (error != "已取消") {
                         downloadText = ""
                         downloadResult = false to (error ?: "下载失败")
@@ -848,6 +810,34 @@ fun ModDetailScreen(
         }
     }
 
+
+    // ===== 版本推荐（对齐 ZL2 VersionInfoMap）=====
+    // 当前本地版本：最近使用的那个，用于判断哪一组版本「适配当前版本」
+    val currentLocalVersion = remember(installedVersions) {
+        installedVersions.firstOrNull { it.id == SettingsRepository.getCustomSetting("last_version") }
+            ?: installedVersions.firstOrNull()
+    }
+    val adaptGameVersion = remember(currentLocalVersion) { currentLocalVersion?.let { mcVersionOf(it) } }
+    val adaptLoaders = remember(currentLocalVersion) {
+        currentLocalVersion?.loaderHint?.takeIf { it.isNotBlank() }?.let { setOf(it) } ?: emptySet()
+    }
+    // 推荐组 = 与当前游戏版本 + 加载器完全匹配的版本（FCL「推荐版本」分类同款）
+    val recommendation = remember(filteredVersions, adaptGameVersion, adaptLoaders) {
+        VersionRecommender.recommend(filteredVersions, adaptGameVersion, adaptLoaders)
+    }
+    val versionGroups = recommendation.others
+    // 默认展开态：适配组展开；一组都不适配时展开第一组，避免整屏全是折叠行
+    val expandedGroupKeys = remember(recommendation) {
+        mutableStateMapOf<String, Boolean>().apply {
+            val hasAdapt = versionGroups.any { it.isAdapt }
+            versionGroups.forEachIndexed { index, group ->
+                put(group.key, group.isAdapt || (!hasAdapt && index == 0))
+            }
+        }
+    }
+    // 推荐区默认展开：它就是「最适合你这个版本」的答案
+    var recommendedExpanded by remember(recommendation) { mutableStateOf(true) }
+
     val typeLabel = when (projectType) {
         "modpack" -> "整合包"
         "resourcepack" -> "资源包"
@@ -855,6 +845,40 @@ fun ModDetailScreen(
         else -> "模组"
     }
     val sourceLabel = if (source == "curseforge") "CurseForge" else "Modrinth"
+
+    /** 单个版本卡片（推荐区与分组内共用，避免两处渲染逻辑漂移） */
+    @Composable
+    fun VersionRow(version: ResourceVersion, modifier: Modifier = Modifier) {
+        val isSelected = selectedVersion?.id == version.id
+        // 选中版本的下载进度来自下载中心条目（任务在应用级协程）
+        val centerItem = if (isSelected) {
+            centerItems.firstOrNull { it.key == "$resourceKeyPrefix${version.id}" }
+        } else null
+        VersionsDetailCard(
+            version = version,
+            isSelected = isSelected,
+            onClick = {
+                selectedVersion = version
+                if (isSelected && !downloading) beginInstall()
+            },
+            selected = isSelected && !downloading && !downloadDone,
+            downloading = centerItem?.state == DownloadCenterState.RUNNING,
+            downloadProgress = centerItem?.progress?.coerceAtLeast(0f) ?: 0f,
+            downloadText = centerItem?.let {
+                buildString {
+                    if (it.progress >= 0) append("${(it.progress * 100).toInt()}%")
+                    if (it.speed > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append(formatSpeed(it.speed))
+                    }
+                }
+            } ?: (if (isSelected) downloadText else ""),
+            downloadDone = false,
+            downloadError = null,
+            onDownload = { beginInstall() },
+            modifier = modifier
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
@@ -1044,38 +1068,7 @@ fun ModDetailScreen(
                                         modifier = Modifier.fillMaxSize(),
                                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)
                                     ) {
-                                        items(filteredVersions, key = { it.id }) { version ->
-                                            val isSelected = selectedVersion?.id == version.id
-                                            // 选中版本的下载进度来自下载中心条目（任务在应用级协程）
-                                            val centerItem = if (isSelected) {
-                                                centerItems.firstOrNull { it.key == "$resourceKeyPrefix${version.id}" }
-                                            } else null
-                                            VersionsDetailCard(
-                                                version = version,
-                                                isSelected = isSelected,
-                                                onClick = {
-                                                    selectedVersion = version
-                                                    if (isSelected && !downloading) beginInstall()
-                                                },
-                                                selected = isSelected && !downloading && !downloadDone,
-                                                downloading = centerItem?.state == DownloadCenterState.RUNNING,
-                                                downloadProgress = centerItem?.progress?.coerceAtLeast(0f) ?: 0f,
-                                                downloadText = centerItem?.let {
-                                                    buildString {
-                                                        if (it.progress >= 0) append("${(it.progress * 100).toInt()}%")
-                                                        if (it.speed > 0) {
-                                                            if (isNotEmpty()) append(" · ")
-                                                            append(formatSpeed(it.speed))
-                                                        }
-                                                    }
-                                                } ?: (if (isSelected) downloadText else ""),
-                                                downloadDone = false,
-                                                downloadError = null,
-                                                onDownload = { beginInstall() },
-                                                modifier = Modifier.padding(vertical = 3.dp)
-                                            )
-                                        }
-                                        if (filteredVersions.isEmpty()) {
+                                        if (recommendation.recommended == null && versionGroups.isEmpty()) {
                                             item {
                                                 val emptyText: String = when {
                                                     versionsError != null -> versionsError ?: "版本列表加载失败"
@@ -1089,6 +1082,45 @@ fun ModDetailScreen(
                                                     modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp).padding(horizontal = 8.dp),
                                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                                 )
+                                            }
+                                        }
+                                        // ===== 置顶推荐（FCL「推荐版本」分类）：最适合当前游戏版本 + 加载器的版本 =====
+                                        recommendation.recommended?.let { rec ->
+                                            item(key = "recommended") {
+                                                RecommendedVersionHeader(
+                                                    group = rec,
+                                                    expanded = recommendedExpanded,
+                                                    onToggle = { recommendedExpanded = !recommendedExpanded }
+                                                )
+                                            }
+                                            if (recommendedExpanded) {
+                                                items(rec.versions, key = { "rec-${it.id}" }) { version ->
+                                                    VersionRow(
+                                                        version = version,
+                                                        modifier = Modifier.padding(start = 8.dp, top = 3.dp, bottom = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        // ===== 其余按「游戏版本 + 加载器」折叠分组 =====
+                                        versionGroups.forEach { group ->
+                                            item(key = "group-${group.key}") {
+                                                VersionGroupHeader(
+                                                    group = group,
+                                                    expanded = expandedGroupKeys[group.key] == true,
+                                                    onToggle = {
+                                                        expandedGroupKeys[group.key] =
+                                                            expandedGroupKeys[group.key] != true
+                                                    }
+                                                )
+                                            }
+                                            if (expandedGroupKeys[group.key] == true) {
+                                                items(group.versions, key = { "v-${group.key}-${it.id}" }) { version ->
+                                                    VersionRow(
+                                                        version = version,
+                                                        modifier = Modifier.padding(start = 8.dp, top = 3.dp, bottom = 3.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1168,8 +1200,8 @@ fun ModDetailScreen(
                                                             )
                                                             Spacer(Modifier.weight(1f))
                                                             PcButton(
-                                                                text = "一键下载",
-                                                                onClick = { beginInstallDeps() },
+                                                                text = "安装（含前置）",
+                                                                onClick = { beginInstall() },
                                                                 variant = PcButtonVariant.GHOST,
                                                                 icon = Icons.Filled.Download
                                                             )
@@ -1295,7 +1327,7 @@ fun ModDetailScreen(
             }
         }
 
-        if (showVersionPicker) {
+        if (showInstallDialog) {
             // 带加载器的版本排前面（模组通常需要加载器），原版同样可选并在列表里标注；
             // 材质包/光影与加载器无关，顺序不变
             val installableVersions = if (projectType == "mod") {
@@ -1303,7 +1335,17 @@ fun ModDetailScreen(
             } else {
                 installedVersions
             }
-            VersionPickerDialog(
+            ResourceInstallDialog(
+                title = buildString {
+                    append("安装 ")
+                    append(project?.title?.takeIf { it.isNotBlank() }
+                        ?: selectedVersion?.versionNumber
+                        ?: "资源")
+                    selectedVersion?.versionNumber?.takeIf { it.isNotBlank() }?.let {
+                        append(" · ")
+                        append(it)
+                    }
+                },
                 versions = installableVersions.map {
                     VerseVersionItem(
                         id = it.id,
@@ -1331,118 +1373,29 @@ fun ModDetailScreen(
                         }
                     )
                 },
-                defaultSelectedId = SettingsRepository.getCustomSetting("last_version"),
-                title = when (projectType) {
-                    "mod" -> "为哪个游戏版本下载这个模组？"
-                    "modpack" -> "为哪个游戏版本下载这个整合包？"
-                    "resourcepack" -> "为哪个游戏版本下载这个材质包？"
-                    else -> "为哪个游戏版本下载这个光影？"
+                defaultSelectedId = installedVersions
+                    .firstOrNull { it.id == SettingsRepository.getCustomSetting("last_version") }
+                    ?.id
+                    ?: installableVersions.firstOrNull()?.id,
+                dependencies = installDependencyItems,
+                // 点依赖条目 → 打开该前置自己的详情页（与 ZL2 `onDependencyClicked` 一致）
+                onDependencyClick = { item ->
+                    showInstallDialog = false
+                    navController.navigate("mod_detail/${item.projectId}?source=${item.source}")
                 },
-                hint = if (projectType == "mod") {
-                    "带加载器的版本可直接使用；原版版本没有加载器，模组放入后不会被加载，仅作为文件下载。"
-                } else null,
-                onDismiss = { showVersionPicker = false },
-                onConfirm = { picked ->
-                    showVersionPicker = false
+                onDismiss = { showInstallDialog = false },
+                onConfirm = { picked, pickedDeps ->
+                    showInstallDialog = false
                     val targets = picked.mapNotNull { item ->
                         installedVersions.find { v -> v.id == item.id }
                     }
-                    if (pickerMode == "deps") startDepsForVersions(targets) else startDownloadForVersions(targets)
+                    startDownloadForVersions(targets, pickedDeps)
                 }
             )
         }
 
         if (showNoVersionsWarning) {
             NoInstalledVersionsDialog(onDismiss = { showNoVersionsWarning = false })
-        }
-
-        // 前置模组确认：按模组卡片展示（图标 + 名称 + 文件名），确认后逐项入队
-        if (showDepPrompt) {
-            Dialog(onDismissRequest = { showDepPrompt = false }) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // 整体限高 + 列表按权重收缩：前置多时只让列表滚动，
-                        // 「一起下载 / 不用了」永远留在弹窗底部可见
-                        .heightIn(max = 460.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(VerseColors.PcBgActive)
-                        .padding(18.dp)
-                ) {
-                    Text(
-                        text = "需要 ${pendingDepPlanned.size} 个前置模组",
-                        color = VerseColors.PcTextPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "这些是本体运行所必需的模组，确认后一起加入下载队列。",
-                        color = VerseColors.PcTextMuted,
-                        fontSize = 11.sp
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        pendingDepPlanned.forEach { item ->
-                            DependencyRow(
-                                title = item.title,
-                                iconUrl = item.iconUrl,
-                                badge = "前置",
-                                badgeColor = VerseColors.PcGreen,
-                                meta = item.filename,
-                                onClick = {}
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(VerseColors.PcAccent)
-                                .padding(vertical = 11.dp)
-                                .clickable {
-                                    showDepPrompt = false
-                                    val planned = pendingDepPlanned
-                                    val targetIds = pendingDepTargetIds
-                                    pendingDepPlanned = emptyList()
-                                    pendingDepTargetIds = emptyList()
-                                    submitDepDownloads(planned, targetIds) { installed, failed ->
-                                        resultCards = installed.map {
-                                            InstallCard(it.title, it.filename, it.iconUrl)
-                                        }
-                                        downloadResult = when {
-                                            failed > 0 -> false to "前置模组：成功 ${installed.size} 个，失败 $failed 个"
-                                            installed.isEmpty() -> true to "前置模组均已安装，无需重复下载"
-                                            else -> true to "已安装 ${installed.size} 个前置模组"
-                                        }
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("一起下载", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(VerseColors.PcBgTertiary)
-                                .padding(vertical = 11.dp)
-                                .clickable { showDepPrompt = false },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("不用了", color = VerseColors.PcTextSecondary, fontSize = 14.sp)
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -1489,30 +1442,19 @@ fun ModDetailScreen(
 
     // 移动网络确认（下载大文件前先确认）
     if (showMobileDataConfirm) {
-        AlertDialog(
-            onDismissRequest = {
+        VerseAlertDialog(
+            title = "使用移动数据下载",
+            message = "当前未连接 Wi-Fi，继续下载会消耗移动数据流量。",
+            confirmText = "继续下载",
+            onConfirm = {
+                val pending = pendingModpackInstall
                 showMobileDataConfirm = false
                 pendingModpackInstall = null
+                pending?.let { (ver, name) -> startModpackDownload(ver, name, skipMobileCheck = true) }
             },
-            title = { Text("警告") },
-            text = { Text("您正在使用移动数据网络，继续下载将消耗流量。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val pending = pendingModpackInstall
-                    showMobileDataConfirm = false
-                    pendingModpackInstall = null
-                    pending?.let { (ver, name) -> startModpackDownload(ver, name, skipMobileCheck = true) }
-                }) {
-                    Text("坚持使用", color = VerseColors.PcAccent)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showMobileDataConfirm = false
-                    pendingModpackInstall = null
-                }) {
-                    Text("取消", color = VerseColors.PcTextSecondary)
-                }
+            onDismiss = {
+                showMobileDataConfirm = false
+                pendingModpackInstall = null
             }
         )
     }
@@ -1623,4 +1565,18 @@ fun ModDetailScreen(
             )
         }
     }
+}
+
+/**
+ * 本地版本对应的 Minecraft 版本号。
+ *
+ * 优先用版本 json 的 inheritsFrom（Forge/Fabric 等加载器版本都指向原版版本），
+ * 没有时从 id 里挑第一个合法版本号——`fabric-loader-0.15.11-1.20.1` 这种
+ * 直接取正则首段会误命中 `0.15.11`，所以用 [McVersionGroups.isFormatFit] 逐段判断。
+ */
+private fun mcVersionOf(version: MinecraftVersion): String {
+    version.inheritsFrom?.takeIf { it.isNotBlank() }?.let { return it }
+    return version.id.split('-', '_', '+', ' ')
+        .firstOrNull { McVersionGroups.isFormatFit(it) }
+        ?: version.id
 }

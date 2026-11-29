@@ -26,11 +26,83 @@ public class CustomControls {
 
 	/** 单个控件组：一组按钮/摇杆共用显示状态，由绑定按钮点击切换 */
 	public static class ControlGroupData {
+		/** 可见场景：始终显示 */
+		public static final String VISIBILITY_ALWAYS = "always";
+		/** 可见场景：仅游戏内（鼠标被捕获） */
+		public static final String VISIBILITY_IN_GAME = "in_game";
+		/** 可见场景：仅菜单内（鼠标释放，如打开背包/聊天） */
+		public static final String VISIBILITY_IN_MENU = "in_menu";
+
+		/** 最后输入来源：触摸（默认） */
+		public static final int INPUT_TOUCH = 0;
+		/** 最后输入来源：实体鼠标 */
+		public static final int INPUT_MOUSE = 1;
+		/** 最后输入来源：手柄 */
+		public static final int INPUT_GAMEPAD = 2;
+
 		public String id;
 		public String name;
 		public boolean visible = true;
+		/**
+		 * 控件组可见场景（对齐 ZL2 ControlLayer.visibilityType）。
+		 * 旧布局没有该字段，Gson 反序列化后为 null，一律按「始终显示」处理。
+		 */
+		public String visibilityType = VISIBILITY_ALWAYS;
+
+		/**
+		 * 实体鼠标操作时隐藏本组（对齐 ZL2 ControlLayer.hideWhenMouse）。
+		 * 用 Boolean 而不是 boolean：旧布局没有这个字段，必须能区分「没设置」与「显式关闭」，
+		 * 没设置时保持原来的行为（不隐藏），否则升级后鼠标一动整片控件就消失。
+		 */
+		public Boolean hideWhenMouse;
+		/** 手柄操作时隐藏本组（对齐 ZL2 ControlLayer.hideWhenGamepad），语义同上 */
+		public Boolean hideWhenGamepad;
+
 		public transient final List<ControlData> buttons = new ArrayList<>();
 		public transient final List<ControlJoystickData> joysticks = new ArrayList<>();
+
+		/** 空值兜底：老布局/第三方转换来的组没有场景字段 */
+		public String getVisibilityTypeSafe() {
+			return visibilityType == null || visibilityType.isEmpty()
+					? VISIBILITY_ALWAYS : visibilityType;
+		}
+
+		public boolean isHideWhenMouse() {
+			return Boolean.TRUE.equals(hideWhenMouse);
+		}
+
+		public boolean isHideWhenGamepad() {
+			return Boolean.TRUE.equals(hideWhenGamepad);
+		}
+
+		/**
+		 * 场景判定（纯函数，便于单测）。
+		 * @param visibilityType 组的可见场景
+		 * @param grabbing 当前是否「游戏内」（鼠标被捕获）
+		 */
+		public static boolean isVisibleInScenario(String visibilityType, boolean grabbing) {
+			if (VISIBILITY_IN_GAME.equals(visibilityType)) return grabbing;
+			if (VISIBILITY_IN_MENU.equals(visibilityType)) return !grabbing;
+			return true;
+		}
+
+		/**
+		 * 最后输入来源是否会让本组隐藏（纯函数，便于单测）。
+		 * 与 ZL2 一致：用实体鼠标时隐藏「hideWhenMouse」组，用手柄时隐藏「hideWhenGamepad」组。
+		 */
+		public static boolean shouldHideForInput(ControlGroupData group, int inputSource) {
+			if (group == null) return false;
+			if (inputSource == INPUT_MOUSE) return group.isHideWhenMouse();
+			if (inputSource == INPUT_GAMEPAD) return group.isHideWhenGamepad();
+			return false;
+		}
+
+		/** 场景的中文展示名，编辑器与日志共用 */
+		public static String visibilityTypeLabel(String visibilityType) {
+			if (VISIBILITY_IN_GAME.equals(visibilityType)) return "仅游戏内";
+			if (VISIBILITY_IN_MENU.equals(visibilityType)) return "仅菜单内";
+			return "始终";
+		}
 	}
 	public CustomControls() {
 		this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());

@@ -546,6 +546,19 @@ class GameInstaller(private val context: Context) {
                     progressCallback(InstallProgress(InstallStage.DOWNLOADING_LIBRARIES, "$loaderType 安装完成", 0.98f))
                 }
 
+                // 落盘校验：目录/权限异常时下载阶段可能全部「成功」但文件没留在磁盘上，
+                // 旧实现照样报「安装完成」，玩家回到主页却看不到版本（反馈里的「目录里只有一个 versions」）。
+                // 与其显示成功，不如明确失败并给出可操作的原因。
+                val finalId = installId
+                val finalDir = File(versionsDir, finalId)
+                val finalJson = File(finalDir, "$finalId.json")
+                if (!finalJson.isFile) {
+                    val msg = "安装未写入磁盘：${finalJson.absolutePath} 不存在（请检查游戏目录是否可写）"
+                    com.verse.explorer.core.log.DownloadLog.version(msg)
+                    progressCallback(InstallProgress(InstallStage.FAILED, msg))
+                    return@withContext false
+                }
+
                 progressCallback(InstallProgress(InstallStage.COMPLETED, "安装完成", 1f))
                 com.verse.explorer.core.log.DownloadLog.version("安装完成: $installName")
                 true

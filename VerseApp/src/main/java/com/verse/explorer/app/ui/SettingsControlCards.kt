@@ -153,6 +153,7 @@ internal fun ControlSettingsContent(context: android.content.Context) {
     var disableBEGesture by remember { mutableStateOf(MenuSetting.isDisableBEGesture) }
     var gestureMode by remember { mutableIntStateOf(MenuSetting.gestureMode) }
     var disableLeftTouch by remember { mutableStateOf(MenuSetting.isDisableLeftTouch) }
+    var disableTouchInput by remember { mutableStateOf(MenuSetting.isDisableTouchInput) }
 
     var enableGyroscope by remember { mutableStateOf(MenuSetting.isEnableGyroscope) }
     var invertGyroscope by remember { mutableStateOf(MenuSetting.isInvertGyroscope) }
@@ -327,6 +328,17 @@ internal fun ControlSettingsContent(context: android.content.Context) {
                 disableLeftTouch = on
                 MenuSetting.isDisableLeftTouch = on
                 persist(MenuSetting.Key.DISABLE_LEFT_TOUCH)
+            }
+            // 外接鼠标/键盘玩家的兜底：部分蓝牙 HID 鼠标会同时产生触摸事件，
+            // 造成一次点击触发两次（反馈里的双击问题）
+            PcSwitchRow(
+                "禁用触摸输入",
+                "完全屏蔽触摸屏，只保留鼠标/键盘/手柄。外接鼠标出现双击时开启",
+                disableTouchInput
+            ) { on ->
+                disableTouchInput = on
+                MenuSetting.isDisableTouchInput = on
+                persist(MenuSetting.Key.DISABLE_TOUCH_INPUT)
             }
             PcSwitchRow(
                 "手势控制",

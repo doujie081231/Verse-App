@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -40,6 +41,7 @@ import com.verse.explorer.app.ui.components.VerseProgressBar
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.core.resource.McVersionGroups
 import com.verse.explorer.core.resource.ResourceVersion
+import com.verse.explorer.core.resource.VersionGroup
 import com.verse.explorer.core.version.VersionType
 import io.noties.markwon.Markwon
 import kotlinx.coroutines.Dispatchers
@@ -502,5 +504,151 @@ internal fun formatSpeed(speed: Long): String {
         speed < 1024 -> "$speed B/s"
         speed < 1024 * 1024 -> "${speed / 1024} KB/s"
         else -> "${"%.1f".format(speed.toDouble() / 1024 / 1024)} MB/s"
+    }
+}
+
+/**
+ * 版本推荐分组头（对齐 ZL2 `AddonVersionHeadLayout`）：
+ * 游戏版本 + 加载器标签 + 适配星标 + 展开箭头，整行可点折叠。
+ */
+@Composable
+internal fun VersionGroupHeader(
+    group: VersionGroup,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggle
+            ),
+        shape = RoundedCornerShape(8.dp),
+        color = if (group.isAdapt) {
+            VerseColors.PcAccent.copy(alpha = 0.06f)
+        } else {
+            Color.Transparent
+        }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                group.gameVersion,
+                color = VerseColors.PcTextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            group.loader?.let { loader ->
+                Surface(shape = RoundedCornerShape(3.dp), color = VerseColors.PcOrange.copy(alpha = 0.12f)) {
+                    Text(
+                        loader,
+                        color = VerseColors.PcOrange,
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            if (group.isAdapt) {
+                // 「适配当前版本」= ZL2 的星标推荐
+                Surface(shape = RoundedCornerShape(3.dp), color = VerseColors.PcAccent.copy(alpha = 0.15f)) {
+                    Text(
+                        "推荐",
+                        color = VerseColors.PcAccent,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                "${group.versions.size}",
+                color = VerseColors.PcTextMuted,
+                fontSize = 11.sp
+            )
+            Icon(
+                Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (expanded) "收起" else "展开",
+                tint = VerseColors.PcTextMuted,
+                modifier = Modifier
+                    .size(20.dp)
+                    .rotate(if (expanded) 180f else 0f)
+            )
+        }
+    }
+}
+
+/**
+ * 置顶「推荐版本」分组头（对齐 FCL `RemoteModInfoPage` 的 `推荐版本: <mcv> <loader>` 分类）。
+ *
+ * 内容 = 与当前所选游戏版本 + 加载器完全匹配的模组版本，最新的排最前。
+ */
+@Composable
+internal fun RecommendedVersionHeader(
+    group: VersionGroup,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggle
+            ),
+        shape = RoundedCornerShape(8.dp),
+        color = VerseColors.PcAccent.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, VerseColors.PcAccent.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                Icons.Filled.Star,
+                contentDescription = null,
+                tint = VerseColors.PcAccent,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                "推荐版本",
+                color = VerseColors.PcAccent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                buildString {
+                    append(group.gameVersion)
+                    group.loader?.let { append(" · "); append(it) }
+                },
+                color = VerseColors.PcTextPrimary,
+                fontSize = 11.sp
+            )
+            Surface(shape = RoundedCornerShape(3.dp), color = VerseColors.PcAccent.copy(alpha = 0.15f)) {
+                Text(
+                    "适配当前版本",
+                    color = VerseColors.PcAccent,
+                    fontSize = 9.sp,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text("${group.versions.size}", color = VerseColors.PcTextMuted, fontSize = 11.sp)
+            Icon(
+                Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (expanded) "收起" else "展开",
+                tint = VerseColors.PcTextMuted,
+                modifier = Modifier.size(20.dp).rotate(if (expanded) 180f else 0f)
+            )
+        }
     }
 }

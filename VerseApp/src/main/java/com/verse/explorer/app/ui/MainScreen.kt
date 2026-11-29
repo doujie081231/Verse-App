@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -298,13 +299,29 @@ fun MainScreen(
 }
 
 /**
- * 页签切换策略:切换时清空返回栈并定位到目标页,
- * 保证返回键行为可预期、各页签状态独立,
- * 同时避免多层返回栈导致的行为不一致问题
+ * 页签切换策略：保留起始页签在栈底，各页签只保存/恢复自己的状态。
+ *
+ * 旧实现是 `popUpTo(0) { inclusive = true }`，会把整个返回栈（含当前页）弹空再导航，
+ * 每次都新建 NavBackStackEntry：页面组合、ViewModel、滚动位置、已加载数据全部重来，
+ * 表现为切页时闪一下再重新加载；点当前页签时更是把同一页拆掉重建一次，
+ * 看着像「又进了一次」。
+ *
+ * 现在的做法接近 Material 底部导航的标准范式：
+ * - 已在目标页签时直接返回，不再导航；
+ * - `popUpTo(起始页)` + `saveState` 只弹出上层页签并暂存，`restoreState` 让再次
+ *   切回时直接复用上一次的组合与滚动位置；
+ * - `launchSingleTop` 保证不会叠加同 route 的多个 entry。
+ *
+ * 返回键行为仍可预期：任意页签按返回会回到主页，再按一次才退出。
  */
 internal fun navigateToTab(navController: NavHostController, route: String) {
+    val current = navController.currentBackStackEntry?.destination?.route
+    if (current == route) return
     navController.navigate(route) {
-        popUpTo(0) { inclusive = true }
+        popUpTo(navController.graph.findStartDestination().id) {
+            saveState = true
+        }
         launchSingleTop = true
+        restoreState = true
     }
 }

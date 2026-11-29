@@ -23,6 +23,7 @@ import com.verse.explorer.core.domain.model.version.*
 import com.verse.explorer.app.ui.components.InstallFlowCard
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.VersionNamingDialog
+import com.verse.explorer.app.ui.components.VerseAlertDialog
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.app.viewmodel.VersionsViewModel
 import com.verse.explorer.core.install.InstallStage
@@ -555,30 +556,19 @@ fun VersionDetailScreen(
 
     // 移动网络确认（版本下载流程）
     if (showMobileDataConfirm) {
-        AlertDialog(
-            onDismissRequest = {
+        VerseAlertDialog(
+            title = "使用移动数据下载",
+            message = "当前未连接 Wi-Fi，继续下载会消耗移动数据流量。",
+            confirmText = "继续下载",
+            onConfirm = {
+                val name = pendingInstallName
                 showMobileDataConfirm = false
                 pendingInstallName = null
+                name?.let { beginInstall(it) }
             },
-            title = { Text("警告") },
-            text = { Text("您正在使用移动数据网络，继续下载将消耗流量。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val name = pendingInstallName
-                    showMobileDataConfirm = false
-                    pendingInstallName = null
-                    name?.let { beginInstall(it) }
-                }) {
-                    Text("坚持使用", color = VerseColors.PcAccent)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showMobileDataConfirm = false
-                    pendingInstallName = null
-                }) {
-                    Text("取消", color = VerseColors.PcTextSecondary)
-                }
+            onDismiss = {
+                showMobileDataConfirm = false
+                pendingInstallName = null
             }
         )
     }

@@ -23,6 +23,7 @@ import com.google.gson.JsonSyntaxException;
 import com.kdt.pickafile.FileListView;
 import com.kdt.pickafile.FileSelectedListener;
 
+import net.kdt.pojavlaunch.GrabListener;
 import net.kdt.pojavlaunch.MinecraftGLSurface;
 import com.verse.explorer.app.R;
 import net.kdt.pojavlaunch.Tools;
@@ -42,7 +43,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
-public class ControlLayout extends FrameLayout {
+public class ControlLayout extends FrameLayout implements GrabListener {
 	protected CustomControls mLayout;
 	/* Accessible when inside the game by ControlInterface implementations, cached for perf. */
 	private MinecraftGLSurface mGameSurface = null;
@@ -60,6 +61,18 @@ public class ControlLayout extends FrameLayout {
 	private final HashMap<String, List<View>> mGroupViews = new HashMap<>();
 	private final HashMap<String, CustomControls.ControlGroupData> mGroupData = new HashMap<>();
 	private final java.util.HashSet<String> mCreatedGroups = new java.util.HashSet<>();
+	/**
+	 * 编辑器预览场景：null = 普通编辑态（所有控件组都显示）；
+	 * "in_game" / "in_menu" = 按该场景模拟显示（对齐 ZL2 的预览模式）。
+	 */
+	private String mEditorPreviewScenario = null;
+	/** 编辑器聚焦的控件组：其余组半透明显示，便于在复杂布局里看清当前组（控件预览） */
+	private String mFocusedGroupId = null;
+	private static final float FOCUS_DIM_ALPHA = 0.25f;
+	/** 最后一次输入来源（触摸/鼠标/手柄）：驱动「鼠标或手柄操作时隐藏」的控件组 */
+	private int mLastInputSource = CustomControls.ControlGroupData.INPUT_TOUCH;
+	/** 编辑器预览时模拟的输入来源，只在预览模式生效 */
+	private int mEditorPreviewInput = CustomControls.ControlGroupData.INPUT_TOUCH;
 
 	private EditControlSideDialog mControlDialog = null;
 	private ControlHandleView mHandleView;
@@ -132,7 +145,7 @@ public class ControlLayout extends FrameLayout {
 			}
 			// 摇杆先于按钮创建，保证触摸分发顺序与旧版一致
 			for (CustomControls.ControlGroupData group : groups) {
-				if (group.visible || mModifiable) createGroupJoystickViews(group);
+				if (isGroupVisible(group.id) || mModifiable) createGroupJoystickViews(group);
 			}
 			// 未归入任何控件组的摇杆 / 按键（编辑器里新添加的）也必须渲染。
 			// 参考 ZL2：所有 widget 都参与渲染，分组只决定显隐。此前只遍历组内成员，
@@ -141,7 +154,7 @@ public class ControlLayout extends FrameLayout {
 				if (joystick != null && mGroupData.get(joystick.groupId) == null) addJoystickView(joystick);
 			}
 			for (CustomControls.ControlGroupData group : groups) {
-				if (group.visible || mModifiable) createGroupButtonViews(group);
+				if (isGroupVisible(group.id) || mModifiable) createGroupButtonViews(group);
 			}
 			for (ControlData button : mLayout.mControlDataList) {
 				if (button != null && mGroupData.get(button.groupId) == null) addControlView(button);
@@ -169,13 +182,308 @@ public class ControlLayout extends FrameLayout {
 		setModified(sanitizedModified);
 		mButtons = null;
 		getButtonChildren(); // Force refresh
+		// 按当前场景（游戏内/菜单）应用一次控件组显隐：组视图默认是 VISIBLE，
+		// 不处理的话「仅菜单内」的组进游戏会一直挂在屏幕上。
+		refreshGroupVisibility();
 	} // loadLayout
 
 	/** 控件组当前是否显示；未登记的组（旧版布局）视为常驻显示 */
 	public boolean isGroupVisible(String groupId) {
 		if (groupId == null || groupId.isEmpty()) return true;
 		Boolean visible = mGroupVisibility.get(groupId);
+		if (visible != null && !visible) return false;
+		return isGroupVisibleInCurrentScenario(groupId);
+	}
+
+	/**
+	 * 组在当前场景下是否应当显示。
+	 * 游戏内 = 鼠标被捕获（对着世界）；菜单内 = 鼠标被释放（背包/聊天等界面）。
+	 * 编辑器里未开预览时一律显示，开了预览就按模拟场景判断。
+	 */
+	private boolean isGroupVisibleInCurrentScenario(String groupId) {
+		CustomControls.ControlGroupData group = mGroupData.get(groupId);
+		if (group == null) return true;
+		boolean grabbing;
+		int inputSource;
+		if (mModifiable) {
+			if (mEditorPreviewScenario == null) return true;
+			grabbing = CustomControls.ControlGroupData.VISIBILITY_IN_GAME.equals(mEditorPreviewScenario);
+			inputSource = mEditorPreviewInput;
+		} else {
+			grabbing = isGrabbing();
+			inputSource = mLastInputSource;
+		}
+		// 「用实体鼠标/手柄操作时隐藏」：优先于场景判断（对齐 ZL2 checkLayerVisibility）
+		if (CustomControls.ControlGroupData.shouldHideForInput(group, inputSource)) return false;
+		return CustomControls.ControlGroupData.isVisibleInScenario(group.getVisibilityTypeSafe(), grabbing);
+	}
+
+	/** 当前用于判定控件显隐的「游戏内」状态（编辑器预览时返回模拟值） */
+	private boolean currentGrabbingState() {
+		if (mModifiable && mEditorPreviewScenario != null) {
+			return CustomControls.ControlGroupData.VISIBILITY_IN_GAME.equals(mEditorPreviewScenario);
+		}
+		return isGrabbing();
+	}
+
+	/**
+	 * 按当前场景重算所有控件组的显示状态。
+	 * 组从隐藏变为显示时按需创建视图，避免启动时就把上千个隐藏控件全建出来。
+	 */
+	public void refreshGroupVisibility() {
+		if (mLayout == null || mGroupData.isEmpty()) return;
+		for (String groupId : mGroupData.keySet()) {
+			boolean visible = isGroupVisible(groupId);
+			if (visible) createGroupViewsIfNeeded(groupId);
+			setGroupViewsVisible(groupId, visible);
+		}
+		applyFocusAlpha();
+	}
+
+	@Override
+	public void onGrabState(boolean grabbing) {
+		// 游戏内 / 菜单切换：场景组的显隐跟着变（对齐 ZL2 的 visibilityType 行为）
+		refreshGroupVisibility();
+	}
+
+	@Override
+	protected void onAttachedToWindow() {
+		super.onAttachedToWindow();
+		org.lwjgl.glfw.CallbackBridge.addGrabListener(this);
+	}
+
+	@Override
+	protected void onDetachedFromWindow() {
+		super.onDetachedFromWindow();
+		org.lwjgl.glfw.CallbackBridge.removeGrabListener(this);
+	}
+
+	/* ==================== 编辑器：控件组 / 场景 / 预览 ==================== */
+
+	/**
+	 * 记录最后一次输入来源（触摸 / 实体鼠标 / 手柄）。
+	 * 「鼠标或手柄操作时隐藏」的控件组据此切换显隐，切换回触摸时自动恢复。
+	 */
+	public void noteInputSource(int inputSource) {
+		if (mLastInputSource == inputSource) return;
+		mLastInputSource = inputSource;
+		refreshGroupVisibility();
+	}
+
+	public int getLastInputSource() {
+		return mLastInputSource;
+	}
+
+	/** 编辑器预览：模拟输入来源（只在预览模式生效，用来验证「操作时隐藏」） */
+	public void setEditorPreviewInput(int inputSource) {
+		mEditorPreviewInput = inputSource;
+		refreshGroupVisibility();
+	}
+
+	public int getEditorPreviewInput() {
+		return mEditorPreviewInput;
+	}
+
+	/** 编辑器用：切换「实体鼠标操作时隐藏本组」 */
+	public void setGroupHideWhenMouse(String groupId, boolean hide) {
+		CustomControls.ControlGroupData group = mGroupData.get(groupId);
+		if (group == null) return;
+		group.hideWhenMouse = hide;
+		setModified(true);
+		refreshGroupVisibility();
+	}
+
+	/** 编辑器用：切换「手柄操作时隐藏本组」 */
+	public void setGroupHideWhenGamepad(String groupId, boolean hide) {
+		CustomControls.ControlGroupData group = mGroupData.get(groupId);
+		if (group == null) return;
+		group.hideWhenGamepad = hide;
+		setModified(true);
+		refreshGroupVisibility();
+	}
+
+	/**
+	 * 编辑器用：把本组的控件并入下一个组，然后删掉本组（对齐 ZL2 的 mergeDownward）。
+	 * 组顺序就是 mControlGroups 的顺序，「下层」= 列表中的下一项。
+	 */
+	public boolean mergeGroupDownward(String groupId) {
+		if (mLayout == null || mLayout.mControlGroups == null) return false;
+		List<CustomControls.ControlGroupData> groups = mLayout.mControlGroups;
+		int index = -1;
+		for (int i = 0; i < groups.size(); i++) {
+			if (groups.get(i).id != null && groups.get(i).id.equals(groupId)) {
+				index = i;
+				break;
+			}
+		}
+		if (index < 0 || index + 1 >= groups.size()) return false;
+		CustomControls.ControlGroupData upper = groups.get(index);
+		CustomControls.ControlGroupData lower = groups.get(index + 1);
+		for (ControlData data : new ArrayList<>(upper.buttons)) {
+			if (data != null) data.groupId = lower.id;
+		}
+		for (ControlJoystickData joystick : new ArrayList<>(upper.joysticks)) {
+			if (joystick != null) joystick.groupId = lower.id;
+		}
+		groups.remove(index);
+		mGroupData.remove(groupId);
+		mGroupViews.remove(groupId);
+		mCreatedGroups.remove(groupId);
+		if (groupId.equals(mFocusedGroupId)) mFocusedGroupId = lower.id;
+		mLayout.rebuildControlGroups();
+		// 视图对象的归属变了，重新按 groupId 建索引，否则切换下层组时带不走这些控件
+		rebuildGroupViewsIndex();
+		setModified(true);
+		refreshGroupVisibility();
+		return true;
+	}
+
+	/** 按控件当前的 groupId 重建「组 → 视图」索引（合并/移组后必须重建） */
+	private void rebuildGroupViewsIndex() {
+		mGroupViews.clear();
+		for (ControlInterface button : getButtonChildren()) {
+			ControlData props = button.getProperties();
+			if (props == null) continue;
+			registerGroupView(props, button.getControlView());
+		}
+	}
+
+	/** 编辑器用：当前布局的控件组（旧布局没有组时返回空列表） */
+	public List<CustomControls.ControlGroupData> getControlGroups() {
+		if (mLayout == null || mLayout.mControlGroups == null) return new ArrayList<>();
+		return mLayout.mControlGroups;
+	}
+
+	/** 编辑器用：组的显隐只影响当前编辑会话，不落盘（对齐 ZL2 的 editorHide） */
+	public void setEditorGroupVisible(String groupId, boolean visible) {
+		if (groupId == null || groupId.isEmpty()) return;
+		mGroupVisibility.put(groupId, visible);
+		if (visible) createGroupViewsIfNeeded(groupId);
+		setGroupViewsVisible(groupId, isGroupVisible(groupId));
+		applyFocusAlpha();
+	}
+
+	/** 编辑器用：组当前是否显示（不含场景判断，眼睛图标看的是手动开关） */
+	public boolean isEditorGroupVisible(String groupId) {
+		Boolean visible = mGroupVisibility.get(groupId);
 		return visible == null || visible;
+	}
+
+	/** 编辑器用：修改组的可见场景（写入布局数据） */
+	public void setGroupVisibilityType(String groupId, String type) {
+		CustomControls.ControlGroupData group = mGroupData.get(groupId);
+		if (group == null) return;
+		group.visibilityType = type;
+		setModified(true);
+		refreshGroupVisibility();
+	}
+
+	/** 编辑器用：新建控件组，返回组 id */
+	public String createControlGroup(String name) {
+		if (mLayout == null) return null;
+		if (mLayout.mControlGroups == null) mLayout.mControlGroups = new ArrayList<>();
+		CustomControls.ControlGroupData group = new CustomControls.ControlGroupData();
+		group.id = "group_" + System.currentTimeMillis();
+		group.name = name;
+		group.visible = true;
+		group.visibilityType = CustomControls.ControlGroupData.VISIBILITY_ALWAYS;
+		// 与 ZL2 新建图层一致：默认在用鼠标/手柄时让位给键鼠操作
+		group.hideWhenMouse = Boolean.TRUE;
+		group.hideWhenGamepad = Boolean.TRUE;
+		mLayout.mControlGroups.add(group);
+		mGroupData.put(group.id, group);
+		mGroupVisibility.put(group.id, true);
+		setModified(true);
+		return group.id;
+	}
+
+	/** 编辑器用：重命名控件组 */
+	public void renameControlGroup(String groupId, String name) {
+		CustomControls.ControlGroupData group = mGroupData.get(groupId);
+		if (group == null) return;
+		group.name = name;
+		setModified(true);
+	}
+
+	/**
+	 * 编辑器用：删除控件组。
+	 * 组内控件不删除，改为常驻显示（groupId 置空），避免误删整块布局。
+	 */
+	public void deleteControlGroup(String groupId) {
+		if (mLayout == null || mLayout.mControlGroups == null) return;
+		CustomControls.ControlGroupData target = null;
+		for (CustomControls.ControlGroupData group : mLayout.mControlGroups) {
+			if (group.id != null && group.id.equals(groupId)) {
+				target = group;
+				break;
+			}
+		}
+		if (target == null) return;
+		for (ControlData data : new ArrayList<>(target.buttons)) {
+			if (data != null) data.groupId = null;
+		}
+		for (ControlJoystickData joystick : new ArrayList<>(target.joysticks)) {
+			if (joystick != null) joystick.groupId = null;
+		}
+		mLayout.mControlGroups.remove(target);
+		mGroupData.remove(groupId);
+		mGroupVisibility.remove(groupId);
+		mGroupViews.remove(groupId);
+		mCreatedGroups.remove(groupId);
+		if (mFocusedGroupId != null && mFocusedGroupId.equals(groupId)) mFocusedGroupId = null;
+		mLayout.rebuildControlGroups();
+		setModified(true);
+		refreshGroupVisibility();
+	}
+
+	/** 编辑器用：预览场景（"in_game" / "in_menu"），传 null 退出预览回到编辑态 */
+	public void setEditorPreviewScenario(String scenario) {
+		mEditorPreviewScenario = scenario;
+		refreshGroupVisibility();
+	}
+
+	public String getEditorPreviewScenario() {
+		return mEditorPreviewScenario;
+	}
+
+	/** 编辑器用：聚焦某个控件组，其余组半透明（控件预览）；传 null 取消聚焦 */
+	public void setFocusedGroup(String groupId) {
+		mFocusedGroupId = groupId;
+		applyFocusAlpha();
+	}
+
+	public String getFocusedGroup() {
+		return mFocusedGroupId;
+	}
+
+	/** 编辑器用：把正在编辑的控件归入某个组；groupId 为空表示移出组 */
+	public boolean assignEditingControlToGroup(String groupId) {
+		if (mControlDialog == null) return false;
+		ControlInterface editing = mControlDialog.getCurrentlyEditedButton();
+		if (editing == null || editing.getProperties() == null) return false;
+		ControlData props = editing.getProperties();
+		props.groupId = (groupId == null || groupId.isEmpty()) ? null : groupId;
+		for (List<View> views : mGroupViews.values()) {
+			views.remove(editing.getControlView());
+		}
+		registerGroupView(props, editing.getControlView());
+		mLayout.rebuildControlGroups();
+		setModified(true);
+		applyFocusAlpha();
+		return true;
+	}
+
+	/** 编辑器用：正在编辑的控件属于哪个组（没有选中控件时返回 null） */
+	public String getEditingControlGroupId() {
+		if (mControlDialog == null) return null;
+		ControlInterface editing = mControlDialog.getCurrentlyEditedButton();
+		if (editing == null || editing.getProperties() == null) return null;
+		return editing.getProperties().groupId;
+	}
+
+	/** 编辑器用：当前是否有选中的控件（控件组面板的归组按钮据此置灰） */
+	public boolean hasEditingControl() {
+		return mControlDialog != null && mControlDialog.hasCurrentlyEditedButton();
 	}
 
 	/** 点击带 bindViewGroup 的按钮：切换目标控件组的显示状态 */
@@ -186,7 +494,8 @@ public class ControlLayout extends FrameLayout {
 			boolean nextVisible = !isGroupVisible(groupId);
 			mGroupVisibility.put(groupId, nextVisible);
 			if (nextVisible) createGroupViewsIfNeeded(groupId);
-			setGroupViewsVisible(groupId, nextVisible);
+			// 手动打开后仍要过一遍场景：菜单内点开的「仅游戏内」组不该在菜单里冒出来
+			setGroupViewsVisible(groupId, isGroupVisible(groupId));
 		}
 	}
 
@@ -218,7 +527,8 @@ public class ControlLayout extends FrameLayout {
 	private void setGroupViewsVisible(String groupId, boolean visible) {
 		List<View> views = mGroupViews.get(groupId);
 		if (views == null) return;
-		boolean grabbing = isGrabbing();
+		boolean grabbing = currentGrabbingState();
+		boolean previewing = mModifiable && mEditorPreviewScenario != null;
 		for (View view : views) {
 			if (!visible) {
 				if (view instanceof ControlInterface && view.isActivated()) {
@@ -228,7 +538,8 @@ public class ControlLayout extends FrameLayout {
 				view.setVisibility(View.GONE);
 				continue;
 			}
-			if (mModifiable) {
+			// 普通编辑态：所有控件都摆出来（隐藏组也要能看见/能拖）
+			if (mModifiable && !previewing) {
 				view.setVisibility(View.VISIBLE);
 				continue;
 			}
@@ -236,9 +547,24 @@ public class ControlLayout extends FrameLayout {
 				view.setVisibility(View.VISIBLE);
 				continue;
 			}
+			// 游戏内或预览模式：控件自身的「游戏内/菜单内」开关仍然生效
 			ControlData props = ((ControlInterface) view).getProperties();
 			boolean shown = (props.displayInGame && grabbing) || (props.displayInMenu && !grabbing);
 			view.setVisibility(shown ? View.VISIBLE : View.GONE);
+		}
+	}
+
+	/**
+	 * 聚焦组的半透明预览：非聚焦组淡出，聚焦组保持清晰。
+	 * 只在编辑模式生效，退出编辑会把 alpha 还原成控件自身的 opacity。
+	 */
+	private void applyFocusAlpha() {
+		if (!mModifiable) return;
+		for (ControlInterface button : getButtonChildren()) {
+			ControlData props = button.getProperties();
+			boolean inFocus = mFocusedGroupId != null && props != null
+					&& mFocusedGroupId.equals(props.groupId);
+			button.getControlView().setAlpha(mFocusedGroupId == null || inFocus ? 1f : FOCUS_DIM_ALPHA);
 		}
 	}
 
@@ -394,6 +720,9 @@ public class ControlLayout extends FrameLayout {
 		}
 		mModifiable = isModifiable;
 		if(isModifiable){
+			// 打开编辑器时清掉上次遗留的预览/聚焦状态
+			mEditorPreviewScenario = null;
+			mFocusedGroupId = null;
 			// 编辑模式：把尚未创建的控件组也全部展开，便于查看和调整
 			if (!mGroupData.isEmpty()) {
 				for (String groupId : mGroupData.keySet()) {
@@ -403,7 +732,17 @@ public class ControlLayout extends FrameLayout {
 			// In edit mode, all controls have to be shown
 			for(ControlInterface button : getButtonChildren()){
 				button.setVisible(true);
+				button.getControlView().setAlpha(1f);
 			}
+		} else {
+			mEditorPreviewScenario = null;
+			mFocusedGroupId = null;
+			// 退出编辑器：alpha 交还给控件自身的透明度，再按当前场景恢复显隐
+			for (ControlInterface button : getButtonChildren()) {
+				ControlData props = button.getProperties();
+				button.getControlView().setAlpha(props == null ? 1f : props.opacity);
+			}
+			refreshGroupVisibility();
 		}
 	}
 
