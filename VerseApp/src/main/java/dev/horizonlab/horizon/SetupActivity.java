@@ -398,10 +398,9 @@ public class SetupActivity extends Activity
 
     /** The game files are ready: the launcher (the mock's screen). */
     private void launch() {
-        // STEP1（0.4.9 收编）：本应用首页已经承担了「选版本 → 进游戏」，这里不再进上游的
-        // WebView 启动器（LauncherActivity），直接进游戏，保持 1.5.13 之前的操作路径。
-        // 第二步接新启动器时把这一行换回 LauncherActivity。
-        startActivity(new Intent(this, HorizonActivity.class));
+        // 文件就绪后一律进启动器（0.4.9 的 WebView 启动器），由它在页面里点「开始游戏」
+        // 再跳 HorizonActivity；SetupActivity 只保留给首次下载与旧链接。
+        startActivity(new Intent(this, LauncherActivity.class));
         finish();
     }
 

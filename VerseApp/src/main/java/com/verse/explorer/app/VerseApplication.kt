@@ -46,8 +46,9 @@ class VerseApplication : Application(), ImageLoaderFactory {
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
-        // 崩溃页独立进程不注册 handler：页面自身若再崩溃会无限递归
-        if (!isCrashProcess()) registerCrashHandler()
+        // 崩溃页独立进程不注册 handler：页面自身若再崩溃会无限递归。
+        // Rust 版游戏进程（:game）由壳层自己的崩溃窗口接管，这里也不注册。
+        if (!isCrashProcess() && !isGameProcess()) registerCrashHandler()
     }
 
     override fun newImageLoader(): ImageLoader {
@@ -76,6 +77,9 @@ class VerseApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         if (isCrashProcess()) return // 崩溃页进程：跳过数据库/JRE 等重初始化
+        // Rust 版游戏进程：只跑壳层 Java 与 Rust 引擎，不建数据库、不初始化 JRE、
+        // 不排更新任务。主进程仍是启动器，游戏进程崩了也不会连带杀掉它。
+        if (isGameProcess()) return
         writeBootLog("Application.onCreate started")
         instance = this
         // 跟踪前台 Activity（下载中心通知权限请求等一次性 UI 操作使用）
@@ -136,16 +140,20 @@ class VerseApplication : Application(), ImageLoaderFactory {
     }
 
     /** 崩溃分析页独立进程名（AndroidManifest :crash） */
-    private fun isCrashProcess(): Boolean =
+    private fun isCrashProcess(): Boolean = processName().endsWith(":crash")
+
+    /** Rust 版游戏进程（AndroidManifest 中 HorizonActivity 的 :game） */
+    private fun isGameProcess(): Boolean = processName().endsWith(":game")
+
+    private fun processName(): String =
         try {
-            val pn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 Application.getProcessName()
             } else {
                 java.io.File("/proc/self/cmdline").readText().trim('\u0000')
             }
-            pn.endsWith(":crash")
         } catch (_: Throwable) {
-            false
+            ""
         }
 
     private fun registerCrashHandler() {

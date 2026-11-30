@@ -255,6 +255,7 @@
         <activity
             android:name="dev.horizonlab.horizon.HorizonActivity"
             android:exported="false"
+            android:process=":game"
             android:screenOrientation="sensorLandscape"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustNothing|stateHidden"

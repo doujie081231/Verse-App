@@ -46,8 +46,8 @@ object HorizonLauncher {
         File(context.applicationInfo.nativeLibraryDir, "libhorizon.so").exists()
 
     /**
-     * 启动 Rust 版：引擎已就绪直接进壳层（壳层自己会跳到游戏），
-     * 否则先进准备页把派生数据和游戏文件备齐。
+     * 启动 Rust 版：引擎已就绪直接进壳层启动器（0.4.9 的 WebView 界面，
+     * 世界/模组/光影/设置都在里面），否则先进准备页把派生数据和游戏文件备齐。
      */
     fun start(context: Context) {
         // 引擎界面语言表：每次启动前确认一次（幂等，差量才写）
@@ -63,18 +63,18 @@ object HorizonLauncher {
             )
         }
         val target = if (HorizonPrep.isEngineReady(context)) {
-            dev.horizonlab.horizon.SetupActivity::class.java
+            dev.horizonlab.horizon.LauncherActivity::class.java
         } else {
             HorizonPrepActivity::class.java
         }
         context.startActivity(Intent(context, target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** 准备完成后进游戏（壳层检测到就绪会立即启动） */
+    /** 准备完成后进启动器（壳层检测到就绪会立即启动游戏） */
     fun startGame(context: Context) {
         runCatching { HorizonPrep.ensureLangPack(context) }
         context.startActivity(
-            Intent(context, dev.horizonlab.horizon.SetupActivity::class.java)
+            Intent(context, dev.horizonlab.horizon.LauncherActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
