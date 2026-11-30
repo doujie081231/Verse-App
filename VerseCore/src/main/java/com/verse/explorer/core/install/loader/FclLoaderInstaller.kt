@@ -1,7 +1,6 @@
 package com.verse.explorer.core.install.loader
 
 import android.util.Log
-import com.tungsten.fclcore.download.BMCLAPIDownloadProvider
 import com.tungsten.fclcore.download.DefaultCacheRepository
 import com.tungsten.fclcore.download.DefaultDependencyManager
 import com.tungsten.fclcore.download.RemoteVersion
@@ -12,6 +11,7 @@ import com.tungsten.fclcore.game.DefaultGameRepository
 import com.tungsten.fclcore.task.AsyncTaskExecutor
 import com.tungsten.fclcore.task.TaskListener
 import com.tungsten.fclcore.util.gson.JsonUtils
+import com.verse.explorer.core.install.modpack.VerseDownloadProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -54,7 +54,14 @@ object FclLoaderInstaller {
 
             val dm = DefaultDependencyManager(
                 repo,
-                BMCLAPIDownloadProvider(BMCL),
+                // 必须用多候选源：加载器的库（Fabric/Quilt 的 asm-*、sponge-mixin 等）
+                // 全部由 LibraryDownloadTask → FileDownloadTask 下载，它只接受
+                // DownloadProvider.injectURLWithCandidates 给出的候选列表并按序回退。
+                // 直接用 BMCLAPIDownloadProvider 时只有一个 BMCLAPI 地址，
+                // 该地址 403/404 或 302 到不可达的境外分发节点时，
+                // 整条安装会以「Unable to download library ...」失败且没有任何兜底。
+                // 与 ZL2 的 orderCandidates(official, mirror) 语义对齐。
+                VerseDownloadProvider(BMCL),
                 DefaultCacheRepository(File(com.tungsten.fclauncher.utils.FCLPath.CACHE_DIR).toPath())
             )
 

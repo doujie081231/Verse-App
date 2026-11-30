@@ -43,6 +43,8 @@ import java.util.logging.Level;
 import java.util.stream.Collectors;
 
 public abstract class FetchTask<T> extends Task<T> {
+    /** 同一地址两次重试之间的基础退避（毫秒），第 n 次重试等待 n 倍 */
+    protected static final long RETRY_BACKOFF_MILLIS = 200L;
     protected final List<URL> urls;
     protected final int retry;
     protected boolean caching;
@@ -198,6 +200,17 @@ public abstract class FetchTask<T> extends Task<T> {
                     failedURL = url;
                     exception = ex;
                     Logging.LOG.log(Level.WARNING, "Failed to download " + url + ", repeat times: " + (++repeat) + ((redirects == null || redirects.isEmpty()) ? "" : ", redirects: " + redirects), ex);
+                    // 重试之间退避（对齐 ZL2 Fetcher.RETRY_BACKOFF_MILLIS = 200ms）：
+                    // 原来 3 次重试是背靠背发起的，移动网络抖一下的三秒内就全部打空，
+                    // 于是本该由下一次尝试吸收的瞬时故障直接变成安装失败。
+                    if (retryTime + 1 < retry && !isCancelled()) {
+                        try {
+                            Thread.sleep(RETRY_BACKOFF_MILLIS * (retryTime + 1L));
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
                 }
             }
         }

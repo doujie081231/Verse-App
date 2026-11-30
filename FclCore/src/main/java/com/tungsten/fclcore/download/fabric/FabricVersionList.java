@@ -22,6 +22,7 @@ import static com.tungsten.fclcore.util.Lang.wrap;
 import com.google.gson.reflect.TypeToken;
 import com.tungsten.fclcore.download.DownloadProvider;
 import com.tungsten.fclcore.download.VersionList;
+import com.tungsten.fclcore.util.Logging;
 import com.tungsten.fclcore.util.gson.JsonUtils;
 import com.tungsten.fclcore.util.io.NetworkUtils;
 
@@ -69,9 +70,19 @@ public final class FabricVersionList extends VersionList<FabricRemoteVersion> {
     private static final String GAME_META_URL = "https://meta.fabricmc.net/v2/versions/game";
 
     private List<String> getGameVersions(String metaUrl) throws IOException {
-        String json = NetworkUtils.doGet(NetworkUtils.toURL(downloadProvider.injectURL(metaUrl)));
-        return JsonUtils.GSON.<ArrayList<GameVersion>>fromJson(json, new TypeToken<ArrayList<GameVersion>>() {
-        }.getType()).stream().map(GameVersion::getVersion).collect(Collectors.toList());
+        // 逐个候选源尝试：只有一个注入地址时，镜像抖动会直接让 Fabric 版本列表拉空
+        IOException last = null;
+        for (java.net.URL url : downloadProvider.injectURLWithCandidates(metaUrl)) {
+            try {
+                String json = NetworkUtils.doGet(url);
+                return JsonUtils.GSON.<ArrayList<GameVersion>>fromJson(json, new TypeToken<ArrayList<GameVersion>>() {
+                }.getType()).stream().map(GameVersion::getVersion).collect(Collectors.toList());
+            } catch (IOException e) {
+                last = e;
+                Logging.LOG.log(java.util.logging.Level.WARNING, "Failed to fetch fabric meta " + url, e);
+            }
+        }
+        throw last != null ? last : new IOException("No candidate URL for " + metaUrl);
     }
 
     private static String getLaunchMetaUrl(String gameVersion, String loaderVersion) {

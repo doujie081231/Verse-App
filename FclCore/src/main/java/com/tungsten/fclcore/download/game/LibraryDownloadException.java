@@ -25,9 +25,24 @@ public class LibraryDownloadException extends Exception {
     private final Library library;
 
     public LibraryDownloadException(Library library, @NotNull Throwable cause) {
-        super("Unable to download library " + library, cause);
+        super(buildMessage(library, cause), cause);
 
         this.library = library;
+    }
+
+    /**
+     * 带上失败原因：只写「Unable to download library X」时，用户和日志都看不出
+     * 是 403/404（镜像没收录该工件）还是超时（镜像 302 到不可达节点），
+     * 这两种情况的处置完全不同。
+     */
+    private static String buildMessage(Library library, Throwable cause) {
+        String reason = cause.getMessage();
+        if (reason == null || reason.trim().isEmpty())
+            return "Unable to download library " + library;
+        reason = reason.trim();
+        if (reason.length() > 160)
+            reason = reason.substring(0, 160) + "...";
+        return "Unable to download library " + library + " (" + reason + ")";
     }
 
     public Library getLibrary() {

@@ -37,7 +37,12 @@ import com.tungsten.fclcore.util.Pair;
 public final class NetworkUtils {
     public static final String PARAMETER_SEPARATOR = "&";
     public static final String NAME_VALUE_SEPARATOR = "=";
-    private static final int TIME_OUT = 8000;
+    /**
+     * 连接/读取超时。与 ZL2 Fetcher.TIMEOUT_MILLIS 一致取 10s：
+     * 原来 8s 在移动网络的下行抖动下会把「慢但能成」的请求判死，
+     * 而 BMCLAPI 跳转到境外节点时本身就要先吃一次超时。
+     */
+    private static final int TIME_OUT = 10000;
 
     private NetworkUtils() {
     }
