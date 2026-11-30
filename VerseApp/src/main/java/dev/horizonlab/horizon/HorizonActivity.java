@@ -48,6 +48,9 @@ public class HorizonActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // The game is its own process (":game"): the launcher survives a crash and shows it.
+        CrashInfo.install(getApplicationContext());
+        CrashInfo.begin(getApplicationContext());
         applyCutout(this);
         sink = new TextSink(this);
         sink.setFocusable(false);
@@ -71,7 +74,7 @@ public class HorizonActivity extends NativeActivity {
                 }
                 // The bars came back (a swipe, a dialog, the keyboard closing) while playing:
                 // hidden again after a moment, as immersive sticky mode does.
-                if (android.os.Build.VERSION.SDK_INT >= 30 && ime == 0
+                if (android.os.Build.VERSION.SDK_INT >= 30 && ime == 0 && navHidden()
                         && in.isVisible(android.view.WindowInsets.Type.navigationBars())) {
                     v.removeCallbacks(rehide);
                     v.postDelayed(rehide, 1500);
@@ -100,6 +103,20 @@ public class HorizonActivity extends NativeActivity {
 
     /** Full screen: the navigation and status bars stay hidden; a swipe from the edge shows them for a moment. */
     @SuppressWarnings("deprecation")
+    /** A one-word setting the launcher writes in the app's files (navbar.txt, cutout.txt). */
+    static String screenFile(Context c, String name, String def) {
+        try {
+            String t = new String(java.nio.file.Files.readAllBytes(new java.io.File(c.getFilesDir(), name).toPath()), java.nio.charset.StandardCharsets.UTF_8).trim();
+            return t.isEmpty() ? def : t;
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    private boolean navHidden() {
+        return !"show".equals(screenFile(this, "navbar.txt", "hide"));
+    }
+
     private void hideSystemBars() {
         android.view.Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
@@ -109,11 +126,16 @@ public class HorizonActivity extends NativeActivity {
             if (c == null) c = window.getInsetsController();
             if (c != null) {
                 c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                c.hide(android.view.WindowInsets.Type.systemBars());
+                if (navHidden()) {
+                    c.hide(android.view.WindowInsets.Type.systemBars());
+                } else {
+                    c.hide(android.view.WindowInsets.Type.statusBars());
+                    c.show(android.view.WindowInsets.Type.navigationBars());
+                }
             }
         }
         // Some skins (MIUI, older One UI) still read the old flags: set them as well.
-        {
+        if (navHidden()) {
             window.getDecorView().setSystemUiVisibility(
                 android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                     | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -188,9 +210,12 @@ public class HorizonActivity extends NativeActivity {
         }
     }
 
-    /** Called from the game thread: the profile screen (name, skin). */
+    /** Called from the game thread: the launcher's profile page (name, skin, account). */
     public void openProfile() {
-        startActivity(new android.content.Intent(this, ProfileActivity.class));
+        android.content.Intent i = new android.content.Intent(this, LauncherActivity.class);
+        i.putExtra("page", "profile");
+        i.addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        startActivity(i);
     }
 
     /**
@@ -202,9 +227,12 @@ public class HorizonActivity extends NativeActivity {
      */
     public void quit() {
         quitting = true;
+        // A crash report (crash-last.txt) stays for the launcher; a clean exit leaves nothing.
+        CrashInfo.clean(getApplicationContext());
+        // Only this activity ends: the launcher is underneath in the task and comes back.
         runOnUiThread(new Runnable() {
             public void run() {
-                finishAndRemoveTask();
+                finish();
             }
         });
         new Thread(new Runnable() {
@@ -228,6 +256,7 @@ public class HorizonActivity extends NativeActivity {
             // The player closed it: not a failed start, however short (android_main.rs).
             new java.io.File(getFilesDir(), "launch.pending").delete();
             new java.io.File(getFilesDir(), "vulkan-driver.pending").delete();
+            CrashInfo.clean(getApplicationContext());
             System.exit(0);
         }
     }
@@ -260,7 +289,9 @@ public class HorizonActivity extends NativeActivity {
                     } catch (Exception ignored) {
                     }
                 }
-                startActivity(new android.content.Intent(HorizonActivity.this, ProfileActivity.class));
+                android.content.Intent launcher = new android.content.Intent(HorizonActivity.this, LauncherActivity.class);
+                launcher.putExtra("page", "settings");
+                startActivity(launcher);
             }
         });
     }

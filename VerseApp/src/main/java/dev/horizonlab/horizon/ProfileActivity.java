@@ -46,7 +46,7 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
     private LinearLayout codeBox, advancedBox;
     private TextView code, codeHint;
     private Button copy, browser, advanced, mods;
-    private Button settingsTab, betaTab, folder, via;
+    private Button settingsTab, betaTab, folder, via, v121;
     private View settingsPage, betaPage;
     private TextView folderStatus;
     private boolean waitingAccess;
@@ -314,12 +314,12 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
         });
         card.addView(glow, Ui.gap(this, 6));
 
-        Ui.section(card, Ui.t("Моды", "Mods"));
+        Ui.section(card, Ui.t("Моды и паки", "Mods and packs"));
         card.addView(Ui.text(this, Ui.t(
-                ".hnmod со сборкой для Android или .hmod. Или положите файл в папку mods/ в папке игры.",
-                "A .hnmod with an Android build, or a .hmod. Or drop the file into mods/ in the game folder."),
+                ".hnmod, .hmod, шейдер .hshader или zip с папкой shaders/, ресурспак .zip. Или положите файл в mods/, shaderpacks/ или resourcepacks/ в папке игры.",
+                "A .hnmod, a .hmod, a .hshader or shaders/ folder zip, or a resource pack .zip. Or drop the file into mods/, shaderpacks/ or resourcepacks/ in the game folder."),
                 12, Ui.MUTED, false));
-        mods = Ui.button(this, Ui.t("Установить мод", "Install a mod"), false);
+        mods = Ui.button(this, Ui.t("Установить мод или пак", "Install a mod or pack"), false);
         mods.setOnClickListener(this);
         card.addView(mods, Ui.gap(this, 8));
 
@@ -488,7 +488,7 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
             Intent i = new Intent(this, HorizonActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             startActivity(i);
-            finish();
+            // Not finished: the launcher stays under the game, so a crash or Quit Game returns here.
         } else if (v == driver) {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -603,19 +603,30 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
     private void buildBeta(LinearLayout beta) {
         Ui.section(beta, Ui.t("Версия Minecraft", "Minecraft version"));
         beta.addView(Ui.text(this, Ui.t(
-                "Horizon сейчас — это Minecraft 26.3. Другие версии готовятся.",
-                "Horizon is Minecraft 26.3 for now. Other versions are in the works."),
+                "Horizon — это Minecraft 26.3. На серверы 1.21.1 уже можно заходить, другие версии готовятся.",
+                "Horizon is Minecraft 26.3. You can already join 1.21.1 servers; other versions are in the works."),
                 12, Ui.MUTED, false));
-        String[] versions = {"26.3", "26.2", "1.21.x", "1.20.1", "1.16.5", "1.12.2", "1.7.10"};
+        String[] versions = {"26.3", "1.21.1", "26.2", "1.20.1", "1.16.5", "1.12.2", "1.7.10"};
         for (int i = 0; i < versions.length; i++) {
-            boolean current = i == 0;
-            Button b = Ui.button(this, current
-                    ? "> " + versions[i] + "  " + Ui.t("(выбрана)", "(selected)")
-                    : versions[i] + "  " + Ui.t("— Скоро", "— Soon"), false);
-            b.setEnabled(current);
-            if (current) b.setTextColor(Ui.GREEN);
+            Button b;
+            if (i == 0) {
+                b = Ui.button(this, "> 26.3  " + Ui.t("(основная)", "(main)"), false);
+                b.setTextColor(Ui.GREEN);
+            } else if (i == 1) {
+                b = Ui.button(this, v121Label(), false);
+                v121 = b;
+                if (viaOn()) b.setTextColor(Ui.GREEN);
+                b.setOnClickListener(v -> setVia(!viaOn()));
+            } else {
+                b = Ui.button(this, versions[i] + "  " + Ui.t("— Скоро", "— Soon"), false);
+                b.setEnabled(false);
+            }
             beta.addView(b, Ui.gap(this, i == 0 ? 8 : 4));
         }
+        beta.addView(Ui.text(this, Ui.t(
+                "1.21.1: вход на серверы 1.21–1.21.1 (и всех версий до 26.2) через ViaHorizon. Одиночная игра остаётся 26.3.",
+                "1.21.1: join 1.21–1.21.1 servers (and every version up to 26.2) through ViaHorizon. Singleplayer stays 26.3."),
+                12, Ui.MUTED, false), Ui.gap(this, 4));
 
         Ui.section(beta, "ViaHorizon");
         beta.addView(Ui.text(this, Ui.t(
@@ -623,15 +634,7 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
                 "Join servers of other versions: 1.20.2 to 26.2. The server's version is detected by itself. Experimental: some things may not work right. Servers older than 1.20.2 (1.7–1.20.1) aren't supported yet."),
                 12, Ui.MUTED, false));
         via = Ui.button(this, viaLabel(), false);
-        via.setOnClickListener(v -> {
-            File f = new File(getFilesDir(), "viahorizon.txt");
-            try {
-                if (viaOn()) f.delete();
-                else write(f, "on\n".getBytes(StandardCharsets.UTF_8));
-            } catch (Exception ignored) {
-            }
-            via.setText(viaLabel());
-        });
+        via.setOnClickListener(v -> setVia(!viaOn()));
         beta.addView(via, Ui.gap(this, 6));
     }
 
@@ -639,6 +642,26 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
         return new File(getFilesDir(), "no-glow.txt").isFile()
                 ? Ui.t("Обводка «Свечения»: выкл (быстрее)", "Glowing outline: off (faster)")
                 : Ui.t("Обводка «Свечения»: вкл", "Glowing outline: on");
+    }
+
+    private void setVia(boolean on) {
+        File f = new File(getFilesDir(), "viahorizon.txt");
+        try {
+            if (on) write(f, "on\n".getBytes(StandardCharsets.UTF_8));
+            else f.delete();
+        } catch (Exception ignored) {
+        }
+        if (via != null) via.setText(viaLabel());
+        if (v121 != null) {
+            v121.setText(v121Label());
+            v121.setTextColor(viaOn() ? Ui.GREEN : Ui.TEXT);
+        }
+    }
+
+    private String v121Label() {
+        return viaOn()
+                ? "> 1.21.1  " + Ui.t("(серверы, вкл)", "(servers, on)")
+                : "1.21.1  " + Ui.t("— серверы, нажми чтобы включить", "— servers, tap to turn on");
     }
 
     private boolean viaOn() {
@@ -669,8 +692,8 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
             new android.app.AlertDialog.Builder(this)
                     .setTitle(Ui.t("Папка приложения", "App folder"))
                     .setMessage(Ui.t(
-                            "Перенести миры, моды, логи и файлы игры обратно в Android/data? Папка Horizon станет пустой.",
-                            "Move the worlds, mods, logs and game files back to Android/data? The Horizon folder will be empty."))
+                            "Перенести миры, моды, логи и настройки обратно в Android/data? Папка Horizon станет пустой.",
+                            "Move the worlds, mods, logs and settings back to Android/data? The Horizon folder will be empty."))
                     .setPositiveButton(Ui.t("Перенести", "Move"), (d, w) -> migrate(Storage.home(this), Storage.appDir(this), null))
                     .setNegativeButton(Ui.t("Отмена", "Cancel"), null)
                     .show();
@@ -679,8 +702,8 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
         new android.app.AlertDialog.Builder(this)
                 .setTitle(Ui.t("Папка Horizon", "The Horizon folder"))
                 .setMessage(Ui.t(
-                        "Игра может хранить свои файлы (saves, mods, resourcepacks, logs…) в папке Horizon в корне памяти — рядом с Download и Android. Её видно в любом файловом менеджере, и она не удаляется вместе с приложением.\n\nДля этого Android попросит «Доступ ко всем файлам». Без него всё остаётся в Android/data/dev.horizonlab.horizon/files, как раньше. Уже скачанное перенесётся, ничего не потеряется.",
-                        "The game can keep its files (saves, mods, resourcepacks, logs…) in a Horizon folder in the root of the storage, next to Download and Android. Any file manager sees it, and it stays when the app is uninstalled.\n\nAndroid will ask for \"All files access\" for that. Without it everything stays in Android/data/dev.horizonlab.horizon/files, as before. What's already downloaded moves over, nothing is lost."))
+                            "В папке Horizon в корне памяти можно держать миры, моды, паки, логи и настройки — рядом с Download и Android. Файлы игры (ресурсы и текстуры) останутся в Android/data и не появятся в галерее.\n\nДля этого Android попросит «Доступ ко всем файлам». Без него всё остаётся в Android/data/dev.horizonlab.horizon/files, как раньше. Уже скачанное перенесётся, ничего не потеряется.",
+                            "The Horizon folder in the root of the storage can hold worlds, mods, packs, logs and settings, next to Download and Android. The game files (resources and textures) stay in Android/data and won't show up in the gallery.\n\nAndroid will ask for \"All files access\" for that. Without it everything stays in Android/data/dev.horizonlab.horizon/files, as before. What's already downloaded moves over, nothing is lost."))
                 .setPositiveButton(Ui.t("Дать доступ", "Grant access"), (d, w) -> {
                     if (Storage.granted(this)) {
                         moveToShared();
@@ -702,6 +725,7 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
     @Override
     protected void onResume() {
         super.onResume();
+        CrashActivity.showIfPending(this);
         if (waitingAccess) {
             waitingAccess = false;
             if (Storage.granted(this)) moveToShared();

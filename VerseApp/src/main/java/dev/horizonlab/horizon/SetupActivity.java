@@ -60,6 +60,10 @@ public class SetupActivity extends Activity
         return Storage.home(c).getAbsolutePath();
     }
 
+    static String dataHome(Context c) {
+        return Storage.privateHome(c).getAbsolutePath();
+    }
+
     /** Whether the derived pack can be found (a build URL or the local zip). */
     private boolean haveDerived() {
         return !nativeDefaultUrl().isEmpty() || new File(home, "horizon-derived.zip").isFile();
@@ -101,7 +105,7 @@ public class SetupActivity extends Activity
                     .show();
             return;
         }
-        home = home(this);
+        home = dataHome(this);
         if (nativeReady(home) == 1) {
             launch();
             return;
@@ -156,7 +160,7 @@ public class SetupActivity extends Activity
         Button turnip = Ui.button(this, Ui.t("Драйвер Vulkan (экспериментально)", "Vulkan driver (experimental)"), false);
         turnip.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                startActivity(new Intent(SetupActivity.this, ProfileActivity.class));
+                startActivity(new Intent(SetupActivity.this, LauncherActivity.class));
             }
         });
         card.addView(turnip, Ui.gap(this, 8));
@@ -228,7 +232,7 @@ public class SetupActivity extends Activity
 
     public void onClick(View v) {
         if (v == profile) {
-            startActivity(new Intent(this, ProfileActivity.class));
+            startActivity(new Intent(this, LauncherActivity.class));
         } else {
             confirm();
         }
@@ -392,9 +396,12 @@ public class SetupActivity extends Activity
         }
     }
 
-    /** The game files are ready: the launcher (nick, skin, account, settings, Play). */
+    /** The game files are ready: the launcher (the mock's screen). */
     private void launch() {
-        startActivity(new Intent(this, ProfileActivity.class));
+        // STEP1（0.4.9 收编）：本应用首页已经承担了「选版本 → 进游戏」，这里不再进上游的
+        // WebView 启动器（LauncherActivity），直接进游戏，保持 1.5.13 之前的操作路径。
+        // 第二步接新启动器时把这一行换回 LauncherActivity。
+        startActivity(new Intent(this, HorizonActivity.class));
         finish();
     }
 

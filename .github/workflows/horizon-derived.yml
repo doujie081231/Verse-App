@@ -33,7 +33,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Rayan-XOO/horizon
-          ref: android-v0.4.7
+          ref: android-v0.4.9
           path: port
           fetch-depth: 1
 

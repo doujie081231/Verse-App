@@ -1,13 +1,13 @@
 {
   "repo": "Rayan-XOO/horizon",
-  "tag": "android-v0.4.7",
-  "version": "v0.4.7",
-  "publishedAt": "2026-11-14",
-  "notesUrl": "https://github.com/Rayan-XOO/horizon/releases/tag/android-v0.4.7",
+  "tag": "android-v0.4.9",
+  "version": "v0.4.9",
+  "publishedAt": "2026-11-29",
+  "notesUrl": "https://github.com/Rayan-XOO/horizon/releases/tag/android-v0.4.9",
   "engineLib": "libhorizon.so",
   "abi": "arm64-v8a",
   "shellPackage": "dev.horizonlab.horizon",
-  "apkSize": 65624188,
+  "apkSize": 71687037,
   "derivedUrl": "https://verselauncher.cn/download/horizon-derived.zip",
   "derivedUrlNote": "主地址走官网静态（国内直连，约 0.5s）；derivedUrlFallback 是 GitHub 原始资产，主地址失效时用镜像加速兜底",
   "derivedUrlFallback": "https://github.com/doujie081231/Verse-App/releases/download/derived-4bd82ed45b72/horizon-derived.zip"

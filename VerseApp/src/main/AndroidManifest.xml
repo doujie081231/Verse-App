@@ -262,6 +262,22 @@
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
             <meta-data android:name="android.app.lib_name" android:value="horizon" />
         </activity>
+        <!-- 0.4.9 起上游把启动器搬到 WebView（LauncherActivity + HorizonBridge）。本应用仍用
+             自己的首页 + SetupActivity 入口，这里只声明出来，供壳层内部跳转使用 -->
+        <activity
+            android:name="dev.horizonlab.horizon.LauncherActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustResize|stateHidden"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|smallestScreenSize|fontScale|locale|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name="dev.horizonlab.horizon.CrashActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|smallestScreenSize"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity
             android:name="dev.horizonlab.horizon.ProfileActivity"
             android:exported="false"
