@@ -97,6 +97,7 @@ fun VersionSettingsScreen(
     navController: NavHostController
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember { VersionSettingsRepository(context) }
     val viewModel = VersionsViewModel.shared(context.applicationContext as android.app.Application)
     val localVersions by viewModel.localVersions.collectAsStateWithLifecycle()
@@ -117,6 +118,11 @@ fun VersionSettingsScreen(
     var exportTarget by remember { mutableStateOf<String?>(null) }
 
     val version = remember(localVersions, versionId) { localVersions.find { it.id == versionId } }
+    // Rust 版（引擎内置 APK）没有 versions/<id> 目录，文件操作统一指向家目录 files/horizon
+    val rust = com.verse.explorer.app.horizon.HorizonLauncher.isHorizonVersion(versionId)
+    val rustHome = remember(versionId) {
+        if (rust) com.verse.explorer.app.horizon.HorizonPrep.home(context) else null
+    }
 
     LaunchedEffect(versionId) {
         settings = repo.getVersionSettings(versionId)
@@ -256,6 +262,7 @@ fun VersionSettingsScreen(
                         meta = meta,
                         iconVersion = iconVersion,
                         isolateGameDir = settings.isolateGameDir,
+                        baseDir = rustHome,
                         onEditIcon = { iconPicker.launch("image/*") },
                         onEditDescription = { showDescriptionDialog = true },
                         onRename = {
@@ -412,15 +419,35 @@ fun VersionSettingsScreen(
             containerColor = cardColor(),
             titleContentColor = onCardColor(),
             shape = MaterialTheme.shapes.large,
-            title = { Text("删除版本", style = MaterialTheme.typography.titleLarge) },
-            text = { Text("确定要删除 Minecraft $versionId 吗？此操作不可撤销。") },
+            title = { Text(if (rust) "删除 Rust 版" else "删除版本", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    if (rust) {
+                        "将删除 Rust 版下载的游戏文件与引擎资源（约 700 MB）。worlds 存档、模组、光影与资源包会保留。"
+                    } else {
+                        "确定要删除 Minecraft $versionId 吗？此操作不可撤销。"
+                    }
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteVersion(versionId)
-                        VersionMetaRepository.remove(context, versionId)
                         showDeleteConfirm = false
-                        navController.navigateUp()
+                        if (rust) {
+                            scope.launch {
+                                val removed = com.verse.explorer.app.horizon.HorizonPrep.deleteGameFiles(context)
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (removed) "已删除 Rust 版游戏文件" else "部分文件删除失败，请关闭游戏后重试",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                navController.navigateUp()
+                            }
+                        } else {
+                            viewModel.deleteVersion(versionId)
+                            VersionMetaRepository.remove(context, versionId)
+                            navController.navigateUp()
+                        }
                     }
                 ) { Text("删除") }
             },

@@ -24,9 +24,16 @@ class GameFolderProvider : DocumentsProvider() {
     companion object {
         const val ROOT_ID = "verse_game"
 
+        /**
+         * 第二个根：应用专属外部目录（`Android/data/<包名>/files`）。
+         * Rust 版的家目录 `files/horizon` 不在游戏目录里，系统文件界面要能看它，
+         * 只能由本提供器额外暴露一个根。
+         */
+        const val ROOT_DATA_ID = "verse_app_data"
+
         fun authority(context: Context): String = "${context.packageName}.documents"
 
-        /** 目录对应的文档 URI（文档 ID 使用绝对路径，查询时再校验是否位于游戏目录内） */
+        /** 目录对应的文档 URI（文档 ID 使用绝对路径，查询时再校验是否位于允许的根内） */
         fun documentUri(context: Context, folder: File): Uri =
             DocumentsContract.buildDocumentUri(authority(context), folder.absolutePath)
     }
@@ -54,12 +61,31 @@ class GameFolderProvider : DocumentsProvider() {
 
     private fun rootDir(): File = GameConfig.getGameDir(requireNotNull(context))
 
-    /** 解析文档 ID：只允许游戏目录及其子目录，防止越权访问其他私有数据 */
+    /** 应用专属外部目录：Rust 版家目录与迁移前的旧数据都在这里 */
+    private fun dataDir(): File? = runCatching { context?.getExternalFilesDir(null) }.getOrNull()
+
+    /** 允许浏览的根（游戏目录 + 应用外部目录，两者可能重叠，去重） */
+    private fun roots(): List<File> {
+        val list = ArrayList<File>(2)
+        list.add(rootDir())
+        dataDir()?.let { data ->
+            val same = runCatching { data.canonicalPath == list[0].canonicalPath }.getOrDefault(false)
+            if (!same) list.add(data)
+        }
+        return list
+    }
+
+    /** 解析文档 ID：只允许上述根及其子目录，防止越权访问其他私有数据 */
     private fun resolve(documentId: String): File? {
         return runCatching {
-            val root = rootDir().canonicalFile
             val target = File(documentId).canonicalFile
-            if (target == root || target.path.startsWith(root.path + File.separator)) target else null
+            val allowed = roots().any { root ->
+                runCatching {
+                    val canonical = root.canonicalFile
+                    target.path == canonical.path || target.path.startsWith(canonical.path + File.separator)
+                }.getOrDefault(false)
+            }
+            if (allowed) target else null
         }.getOrNull()
     }
 
@@ -89,23 +115,32 @@ class GameFolderProvider : DocumentsProvider() {
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val cursor = MatrixCursor(projection ?: rootProjection)
-        val root = rootDir()
-        val row = cursor.newRow()
-        for (column in cursor.columnNames) {
-            when (column) {
-                Root.COLUMN_ROOT_ID -> row.add(column, ROOT_ID)
-                Root.COLUMN_DOCUMENT_ID -> row.add(column, root.absolutePath)
-                Root.COLUMN_TITLE -> row.add(column, "Verse 游戏目录")
-                Root.COLUMN_SUMMARY -> row.add(column, root.absolutePath)
-                Root.COLUMN_FLAGS -> row.add(
-                    column,
-                    Root.FLAG_LOCAL_ONLY or Root.FLAG_SUPPORTS_IS_CHILD
-                )
-                Root.COLUMN_MIME_TYPES -> row.add(column, "*/*")
-                Root.COLUMN_AVAILABLE_BYTES -> row.add(column, root.usableSpace)
-                else -> row.add(column, null)
+        val gameDir = rootDir()
+        val dataDir = dataDir()
+        val sameAsGame = dataDir != null &&
+            runCatching { dataDir.canonicalPath == gameDir.canonicalPath }.getOrDefault(false)
+
+        fun addRoot(id: String, dir: File, title: String) {
+            val row = cursor.newRow()
+            for (column in cursor.columnNames) {
+                when (column) {
+                    Root.COLUMN_ROOT_ID -> row.add(column, id)
+                    Root.COLUMN_DOCUMENT_ID -> row.add(column, dir.absolutePath)
+                    Root.COLUMN_TITLE -> row.add(column, title)
+                    Root.COLUMN_SUMMARY -> row.add(column, dir.absolutePath)
+                    Root.COLUMN_FLAGS -> row.add(
+                        column,
+                        Root.FLAG_LOCAL_ONLY or Root.FLAG_SUPPORTS_IS_CHILD
+                    )
+                    Root.COLUMN_MIME_TYPES -> row.add(column, "*/*")
+                    Root.COLUMN_AVAILABLE_BYTES -> row.add(column, dir.usableSpace)
+                    else -> row.add(column, null)
+                }
             }
         }
+
+        addRoot(ROOT_ID, gameDir, "Verse 游戏目录")
+        if (dataDir != null && !sameAsGame) addRoot(ROOT_DATA_ID, dataDir, "Verse 应用数据")
         return cursor
     }
 

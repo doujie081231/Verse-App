@@ -162,6 +162,42 @@ object HorizonPrep {
     }
 
     /**
+     * 删除 Rust 版时保留的条目：存档、模组、光影、资源包、截图，以及派生包
+     * （派生包是共享数据，重装时再用，不必重新下载）。
+     */
+    private val KEEP_ON_DELETE = setOf(
+        "worlds", "saves", "mods", "shaderpacks", "resourcepacks", "screenshots",
+        "horizon-derived.zip"
+    )
+
+    /**
+     * 删除 Rust 版下载的游戏文件（引擎资源、库、版本目录等，约 700 MB）。
+     *
+     * 「已安装版本」里的删除对 Rust 版走这里：它没有 versions/\<id\> 目录，走通用的
+     * removeVersionFromDisk 只会失败。删除后 isEngineReady 自然变 false，列表里这条消失，
+     * 下次启动重新走准备流程。
+     *
+     * @return 是否全部删成功；部分文件被占用时返回 false，让界面如实提示。
+     */
+    suspend fun deleteGameFiles(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val dir = home(context)
+        if (!dir.isDirectory) {
+            runCatching { markInstalled(context, false) }
+            return@withContext true
+        }
+        var ok = true
+        dir.listFiles().orEmpty().forEach { child ->
+            if (child.name in KEEP_ON_DELETE) return@forEach
+            val deleted = runCatching { child.deleteRecursively() }.getOrDefault(false)
+            if (!deleted && child.exists()) ok = false
+        }
+        runCatching { markInstalled(context, false) }
+        // 引擎的资源索引还留在 resources 里的话删干净，避免「删了还显示已安装」
+        if (ok && isEngineReady(context)) ok = false
+        ok
+    }
+
+    /**
      * 生成派生包。已存在则直接返回。
      */
     /**

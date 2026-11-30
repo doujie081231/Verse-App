@@ -130,8 +130,13 @@ internal fun FolderBrowserDialog(title: String, startDir: File, onDismiss: () ->
 }
 
 /**
- * 用其他应用打开目录：外部存储路径转成系统文档 URI，
- * 应用内部游戏目录则通过自身的文档提供器暴露，供文件管理器浏览；其余私有路径给出提示。
+ * 用其他应用打开目录。
+ *
+ * Android 11 起第三方文件管理器读不到 `Android/data`，而我们的游戏目录与 Rust 家目录都在里面，
+ * 所以按下面的顺序退让，任何一步成功就停：
+ *  1. 目录 MIME 的 ACTION_VIEW（正常由系统文件界面浏览该目录，文档 URI 走本应用的提供器）；
+ *  2. 系统「选择文件夹」界面（DocumentsUI 一定存在，且能直接定位到该目录）；
+ *  3. 都没有：把路径复制到剪贴板，至少能贴到别处。
  */
 internal fun openFolderWithOtherApp(context: Context, folder: File) {
     val target = folder.absoluteFile
@@ -140,57 +145,73 @@ internal fun openFolderWithOtherApp(context: Context, folder: File) {
         return
     }
     val uri = folderDocumentUri(context, target)
-    if (uri == null) {
-        toast(context, "该目录无法用其他应用打开")
-        return
-    }
 
-    var intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
-        clipData = android.content.ClipData.newRawUri("folder", uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-    }
-
-    // 系统文件管理器只识别文档提供器的根 URI，收到子目录文档 URI 会退回“下载”页；
-    // 若当前只有系统文件管理器能处理，则改为打开游戏目录根，保证有可用落点
-    val handlers = context.packageManager.queryIntentActivities(intent, 0)
-    val onlySystemFiles = handlers.isNotEmpty() && handlers.all {
-        it.activityInfo.packageName == "com.android.documentsui" ||
-            it.activityInfo.packageName == "com.google.android.documentsui"
-    }
-    if (onlySystemFiles && uri.authority == GameFolderProvider.authority(context)) {
-        intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(
-                DocumentsContract.buildRootUri(
-                    GameFolderProvider.authority(context),
-                    GameFolderProvider.ROOT_ID
-                ),
-                "vnd.android.document/root"
-            )
+    if (uri != null) {
+        val browse = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+            clipData = android.content.ClipData.newRawUri("folder", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+        }
+        // 只投给明确声明能处理目录 MIME 的应用，避免 chooser 里空列表
+        if (context.packageManager.queryIntentActivities(browse, 0).isNotEmpty() &&
+            startQuietly(context, browse)
+        ) {
+            return
         }
     }
 
-    val chooser = Intent.createChooser(intent, "用其他应用打开").apply {
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val picker = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+        if (uri != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            putExtra(DocumentsContract.EXTRA_INITIAL_URI, uri)
+        }
     }
-    runCatching { context.startActivity(chooser) }
-        .onFailure { toast(context, "没有可打开该目录的应用") }
+    if (startQuietly(context, picker)) {
+        toast(context, "已打开系统文件界面，当前目录：${target.absolutePath}")
+        return
+    }
+
+    runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("路径", target.absolutePath))
+    }
+    toast(context, "没有可用的文件管理器，路径已复制：${target.absolutePath}")
 }
 
-/** 目录 → 可交给外部应用的文档 URI：优先系统外部存储提供器，其次应用自身的游戏目录提供器 */
+/** 起不来自带异常，这里统一吞掉并返回是否成功 */
+private fun startQuietly(context: Context, intent: Intent): Boolean =
+    runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+
+/**
+ * 目录 → 可交给外部应用的文档 URI。
+ *
+ * 应用自己的目录（游戏目录 / `Android/data/<包名>/files` 下的 Rust 家目录）系统外部存储
+ * 提供器看不到，必须走本应用的 [GameFolderProvider]；其余外部路径仍走系统提供器，
+ * 但 `Android/data`、`Android/obb` 直接放弃（给了也读不出来）。
+ */
 private fun folderDocumentUri(context: Context, folder: File): Uri? {
     val target = runCatching { folder.canonicalFile }.getOrNull() ?: return null
     val path = target.absolutePath
-    val primaryRoot = Environment.getExternalStorageDirectory().absolutePath
 
-    if (path == primaryRoot) {
-        return DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_AUTHORITY, "primary:")
+    val ownRoots = listOfNotNull(
+        runCatching { GameConfig.getGameDir(context).canonicalFile }.getOrNull(),
+        runCatching { context.getExternalFilesDir(null)?.canonicalFile }.getOrNull()
+    )
+    val insideOwn = ownRoots.any { root ->
+        path == root.absolutePath || path.startsWith(root.absolutePath + File.separator)
     }
-    if (path.startsWith("$primaryRoot/")) {
+    if (insideOwn) return GameFolderProvider.documentUri(context, target)
+
+    val primaryRoot = Environment.getExternalStorageDirectory().absolutePath
+    if (path == primaryRoot || path.startsWith("$primaryRoot/")) {
+        val rel = path.removePrefix("$primaryRoot/")
+        if (rel == "Android/data" || rel.startsWith("Android/data/") ||
+            rel == "Android/obb" || rel.startsWith("Android/obb/")
+        ) {
+            return null
+        }
         return DocumentsContract.buildDocumentUri(
             EXTERNAL_STORAGE_AUTHORITY,
-            "primary:" + path.removePrefix("$primaryRoot/")
+            if (rel.isEmpty()) "primary:" else "primary:$rel"
         )
     }
     Regex("^/storage/([^/]+)/").find(path)?.let { match ->
@@ -198,13 +219,6 @@ private fun folderDocumentUri(context: Context, folder: File): Uri? {
             EXTERNAL_STORAGE_AUTHORITY,
             match.groupValues[1] + ":" + path.substring(match.range.last + 1)
         )
-    }
-
-    val gameDir = runCatching { GameConfig.getGameDir(context).canonicalFile }.getOrNull()
-    if (gameDir != null &&
-        (path == gameDir.absolutePath || path.startsWith(gameDir.absolutePath + File.separator))
-    ) {
-        return GameFolderProvider.documentUri(context, target)
     }
     return null
 }

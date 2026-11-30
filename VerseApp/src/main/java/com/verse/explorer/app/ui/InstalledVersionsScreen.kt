@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import androidx.navigation.NavHostController
 import com.verse.explorer.core.data.SettingsRepository
 import com.verse.explorer.core.data.VersionMetaRepository
@@ -104,6 +106,7 @@ fun InstalledVersionsScreen(navController: NavHostController) {
     val context = LocalContext.current
     val viewModel = VersionsViewModel.shared(context.applicationContext as android.app.Application)
     val localVersions by viewModel.localVersions.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
 
     // Rust 版（引擎内置 APK）：准备完成后作为一条已安装版本出现在列表里。
     // 必须在回到前台时重算——准备流程在另一个 Activity 里跑完，本页若只 remember 一次就会一直显示旧状态
@@ -496,7 +499,14 @@ fun InstalledVersionsScreen(navController: NavHostController) {
                                             exportLauncher.launch("${version.id}.zip")
                                         },
                                         onOpenFolder = { sub ->
-                                            val base = File(GameConfig.getVersionsDir(GameConfig.getGameDir(context)), version.id)
+                                            // Rust 版没有 versions/<id> 目录，它的家目录是 files/horizon
+                                            val base = if (com.verse.explorer.app.horizon.HorizonLauncher
+                                                    .isHorizonVersion(version.id)
+                                            ) {
+                                                com.verse.explorer.app.horizon.HorizonPrep.home(context)
+                                            } else {
+                                                File(GameConfig.getVersionsDir(GameConfig.getGameDir(context)), version.id)
+                                            }
                                             browserDir = if (sub.isBlank()) base else File(base, sub)
                                         },
                                         onTogglePin = { pinned ->
@@ -533,20 +543,38 @@ fun InstalledVersionsScreen(navController: NavHostController) {
     }
 
     if (showDeleteConfirm != null) {
+        val deletingId = showDeleteConfirm!!
+        val rust = com.verse.explorer.app.horizon.HorizonLauncher.isHorizonVersion(deletingId)
         VerseAlertDialog(
-            title = "删除版本",
-            message = "确定要删除 Minecraft ${showDeleteConfirm} 吗？此操作不可撤销。",
+            title = if (rust) "删除 Rust 版" else "删除版本",
+            message = if (rust) {
+                "将删除 Rust 版下载的游戏文件与引擎资源（约 700 MB）。worlds 存档、模组、光影与资源包会保留。"
+            } else {
+                "确定要删除 Minecraft $deletingId 吗？此操作不可撤销。"
+            },
             confirmText = "删除",
             danger = true,
             onConfirm = {
-                val id = showDeleteConfirm!!
-                val removed = viewModel.deleteVersion(id)
-                if (removed) {
-                    VersionMetaRepository.remove(context, id)
-                    toast(context, "已删除 $id")
+                if (rust) {
+                    // Rust 版没有 versions/<id> 目录：删家目录里的游戏文件，条目随 isEngineReady 消失
+                    scope.launch {
+                        val removed = com.verse.explorer.app.horizon.HorizonPrep.deleteGameFiles(context)
+                        horizonInstalled = com.verse.explorer.app.horizon.HorizonPrep.isInstalled(context)
+                        toast(
+                            context,
+                            if (removed) "已删除 Rust 版游戏文件"
+                            else "部分文件删除失败，请关闭游戏后重试"
+                        )
+                    }
                 } else {
-                    // 目录被占用时改名失败：不能假装删掉了，否则用户重下会撞「版本已存在」
-                    toast(context, "删除失败：版本目录被占用，请关闭游戏后重试")
+                    val removed = viewModel.deleteVersion(deletingId)
+                    if (removed) {
+                        VersionMetaRepository.remove(context, deletingId)
+                        toast(context, "已删除 $deletingId")
+                    } else {
+                        // 目录被占用时改名失败：不能假装删掉了，否则用户重下会撞「版本已存在」
+                        toast(context, "删除失败：版本目录被占用，请关闭游戏后重试")
+                    }
                 }
                 showDeleteConfirm = null
             },

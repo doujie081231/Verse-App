@@ -133,6 +133,8 @@ internal fun VersionOverviewContent(
     meta: VersionMetaRepository.VersionMeta,
     iconVersion: Int,
     isolateGameDir: Boolean,
+    /** Rust 版传家目录（files/horizon）：它的文件不在 versions/<id> 下 */
+    baseDir: File? = null,
     onEditIcon: () -> Unit,
     onEditDescription: () -> Unit,
     onRename: () -> Unit,
@@ -211,21 +213,17 @@ internal fun VersionOverviewContent(
             ) {
                 QUICK_FOLDERS.forEach { (label, sub) ->
                     ActionPill(text = label) {
-                        val gameDir = GameConfig.getGameDir(context)
-                        val base = if (isolateGameDir) {
-                            File(GameConfig.getVersionsDir(gameDir), versionId)
-                        } else {
-                            gameDir
+                        val base = baseDir ?: run {
+                            val gameDir = GameConfig.getGameDir(context)
+                            if (isolateGameDir) File(GameConfig.getVersionsDir(gameDir), versionId) else gameDir
                         }
                         browserDir = if (sub.isBlank()) base else File(base, sub)
                     }
                 }
                 ActionPill(text = "用其他应用打开") {
-                    val gameDir = GameConfig.getGameDir(context)
-                    val base = if (isolateGameDir) {
-                        File(GameConfig.getVersionsDir(gameDir), versionId)
-                    } else {
-                        gameDir
+                    val base = baseDir ?: run {
+                        val gameDir = GameConfig.getGameDir(context)
+                        if (isolateGameDir) File(GameConfig.getVersionsDir(gameDir), versionId) else gameDir
                     }
                     openFolderWithOtherApp(context, base)
                 }
