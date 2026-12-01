@@ -33,6 +33,8 @@ import androidx.navigation.NavHostController
 import coil.compose.AsyncImage
 import com.verse.explorer.app.horizon.HorizonInstall
 import com.verse.explorer.app.horizon.HorizonPrep
+import com.verse.explorer.app.horizon.HorizonRegistry
+import com.verse.explorer.app.horizon.RegistryState
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.effects.verseItemAppear
 import com.verse.explorer.app.ui.components.GlassCard
@@ -66,6 +68,16 @@ fun ModsScreen(
     // Rust 版模组只认 .hmod：Modrinth 的 Fabric/Forge jar 既没有对应 API、也不被引擎解析，
     // 所以这里不是「下载」而是「导入」——用户在 playhorizon.dev/mods 或作者仓库拿到文件后塞进来
     val horizonInstalled = remember { HorizonPrep.isInstalled(context) }
+
+    // 在线目录：官方注册表（horizon-rust.github.io/horizon-mods/index.json）2026-11 起 404，
+    // 所以先探测再决定界面怎么显示，不让用户对着一个点不动的入口猜
+    var registryState by remember { mutableStateOf<RegistryState>(RegistryState.Checking) }
+    var showRegistry by remember { mutableStateOf(false) }
+    LaunchedEffect(horizonInstalled) {
+        if (!horizonInstalled) return@LaunchedEffect
+        registryState = HorizonRegistry.probe(context)
+    }
+
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -180,8 +192,9 @@ fun ModsScreen(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // Rust 版的模组入口：只能导入 .hmod，别让用户在列表里白点半天
+            // Rust 版的模组入口：在线目录可用就给「在线目录」，不可用就只留导入
             if (horizonInstalled) {
+                val online = registryState as? RegistryState.Available
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = VerseColors.PcOrange.copy(alpha = 0.10f),
@@ -197,7 +210,14 @@ fun ModsScreen(
                         Icon(Icons.Outlined.Info, null, Modifier.size(13.dp), VerseColors.PcOrange)
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Rust 版只认 .hmod，Modrinth 的 Fabric/Forge 模组在这里跑不了",
+                            text = when {
+                                online != null ->
+                                    "在线目录可用，共 ${online.projects.size} 个 .hmod 模组"
+                                registryState is RegistryState.Checking ->
+                                    "正在检查在线目录…"
+                                else ->
+                                    "在线目录暂不可用，请下载 .hmod 后导入"
+                            },
                             fontSize = 10.sp,
                             color = VerseColors.PcTextSecondary,
                             maxLines = 2,
@@ -205,6 +225,20 @@ fun ModsScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(6.dp))
+                        if (online != null) {
+                            Text(
+                                text = "在线目录",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VerseColors.PcOrange,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(VerseColors.PcOrange.copy(alpha = 0.18f))
+                                    .clickable { showRegistry = true }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
                         Text(
                             text = "导入 .hmod",
                             fontSize = 10.sp,
@@ -305,6 +339,17 @@ fun ModsScreen(
                 }
             }
         }
+    }
+
+    if (showRegistry) {
+        HorizonRegistryDialog(
+            state = registryState,
+            onDismiss = { showRegistry = false },
+            onRetry = {
+                registryState = RegistryState.Checking
+                scope.launch { registryState = HorizonRegistry.probe(context, force = true) }
+            }
+        )
     }
     }
 
