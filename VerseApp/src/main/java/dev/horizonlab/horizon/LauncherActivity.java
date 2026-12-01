@@ -406,11 +406,21 @@ public class LauncherActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (web != null) {
-            web.evaluateJavascript("window.HorizonUI && HorizonUI.back()", null);
+        if (web == null) {
+            super.onBackPressed();
             return;
         }
-        super.onBackPressed();
+        // 先让页面自己处理（关选择器 / 子页回主页）；HorizonUI.back() 返回 false 表示
+        // 已经在主页、退无可退，这时才结束本 Activity 回到 Verse 首页。
+        // 旧实现无条件 return，返回键在主页完全没有反应——用户只能杀进程。
+        web.evaluateJavascript(
+                "(function(){try{return (window.HorizonUI&&window.HorizonUI.back&&window.HorizonUI.back())?'1':'0';}catch(e){return '0';}})()",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String value) {
+                        if (!"\"1\"".equals(value)) finish();
+                    }
+                });
     }
 
     @Override

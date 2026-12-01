@@ -84,6 +84,15 @@ class InGameControlOverlay(
     private var hintVisible = false
     private var panelVisible = false
 
+    /**
+     * 面板展开前触控按钮是否可见。
+     *
+     * 左右侧栏铺满整屏高度、各占 270dp，会压住引擎渲染的触控按钮（左上角竖排的
+     * ESC/F3/F6 首当其冲，真机反馈「F3 和设置界面叠在一起」）。面板是模态的，
+     * 展开期间先把按钮收起，关闭时再按原状态恢复。
+     */
+    private var controlsWereVisible = true
+
     // 游戏内 HUD（参考 ZL2 GameBallContent + MemoryPreview 的结构与取数口径，UI 用 Verse 自身视觉）
     private var fpsView: TextView? = null
     private var memView: TextView? = null
@@ -455,7 +464,9 @@ class InGameControlOverlay(
             activity.controlLayout?.setShowViewBoundaries(on)
             VerseLogger.info("控制面板：显示控件边缘=$on", "Control")
         })
-        content.addView(rows.switchRow("隐藏所有控件", false) { on ->
+        content.addView(rows.switchRow("隐藏所有控件", !controlsWereVisible) { on ->
+            // 面板展开期间按钮本来就是收起的，这里只记录用户的选择，收起面板时按它恢复
+            controlsWereVisible = !on
             activity.controlLayout?.setControlVisible(!on)
             VerseLogger.info("控制面板：隐藏所有控件=$on", "Control")
         })
@@ -557,6 +568,7 @@ class InGameControlOverlay(
         content.addView(rows.switchRow("隐藏菜单键", MenuSetting.isHideMenuView) { on ->
             MenuSetting.isHideMenuView = on
             MenuSetting.notifyChange(MenuSetting.Key.HIDE_MENU_VIEW)
+            controlsWereVisible = !on
             activity.controlLayout?.setControlVisible(!on)
             if (on) {
                 Toast.makeText(activity, "菜单按键已隐藏，按下音量键打开菜单。", Toast.LENGTH_LONG).show()
@@ -793,7 +805,11 @@ class InGameControlOverlay(
         if (MenuSetting.isShowFps) setFpsVisible(true)
         if (MenuSetting.isShowMemory) setMemoryVisible(true)
         if (MenuSetting.isPerformanceMode) activity.window.setSustainedPerformanceMode(true)
-        if (MenuSetting.isHideMenuView) activity.controlLayout?.setControlVisible(false)
+        if (MenuSetting.isHideMenuView) {
+            // 与面板收起时恢复用的字段保持一致，否则关一次面板就把「隐藏菜单键」冲掉了
+            controlsWereVisible = false
+            activity.controlLayout?.setControlVisible(false)
+        }
         if (MenuSetting.isEnableGyroscope) applyGyroSensitivity(MenuSetting.gyroscopeSensitivity)
         if (MenuSetting.isInvertGyroscope) {
             runCatching {
@@ -947,6 +963,11 @@ class InGameControlOverlay(
         }
         panelVisible = true
         updateBallOpened()
+        // 侧栏会盖住引擎画的触控按钮，展开期间先收起，避免 F3/ESC 与面板叠在一起
+        activity.controlLayout?.let {
+            controlsWereVisible = it.isControlVisible()
+            it.setControlVisible(false)
+        }
         VerseLogger.info("控制面板已唤起", "Control")
     }
 
@@ -970,6 +991,8 @@ class InGameControlOverlay(
         }
         panelVisible = false
         updateBallOpened()
+        // 恢复展开前的可见性（用户在面板里改过「隐藏所有控件」时，开关会同步这个字段）
+        activity.controlLayout?.setControlVisible(controlsWereVisible)
         VerseLogger.info("控制面板已收起", "Control")
     }
 

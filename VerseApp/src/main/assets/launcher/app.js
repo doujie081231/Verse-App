@@ -1138,12 +1138,14 @@ window.HorizonUI = {
   signInFailed(error) {
     toast(t('Вход не выполнен: ', 'Sign-in failed: ') + error);
   },
+  // 返回键：页面内能退就退，退无可退时返回 false，由壳层结束 Activity 回到 Verse 首页。
+  // 之前这个函数没有返回值，壳层又无条件 return，导致在主页按返回永远没反应。
   back() {
-    if (pickerOpen()) return closePicker();
-    const order = ['home', 'profile', 'settings', 'skins', 'mods', 'versions', 'news', 'controls'];
-    if (currentPage === 'controls') return go('settings');
-    if (currentPage && currentPage !== 'home') return go('home');
-    if (window.history.length > 1) window.history.back();
+    if (pickerOpen()) { closePicker(); return true; }
+    if (currentPage === 'controls') { go('settings'); return true; }
+    if (currentPage && currentPage !== 'home') { go('home'); return true; }
+    if (window.history.length > 1) { window.history.back(); return true; }
+    return false;
   },
   notify: s => toast(s),
   go: p => go(p)

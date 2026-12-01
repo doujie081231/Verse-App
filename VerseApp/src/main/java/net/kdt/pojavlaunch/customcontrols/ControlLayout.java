@@ -690,6 +690,10 @@ public class ControlLayout extends FrameLayout implements GrabListener {
 		setModified(false);
 	}
 
+	public boolean isControlVisible(){
+		return mControlVisible;
+	}
+
 	public void toggleControlVisible(){
 		mControlVisible = !mControlVisible;
 		setControlVisible(mControlVisible);
