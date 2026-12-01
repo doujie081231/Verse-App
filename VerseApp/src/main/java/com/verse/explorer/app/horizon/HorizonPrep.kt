@@ -82,15 +82,30 @@ object HorizonPrep {
      * 1.5.14-test1~test3 曾把家目录放在 `files/horizon` 子目录里，而 0.4.9 引擎的资源目录
      * 固定是 `<external_data_path>/resources`（即 `files/resources`），于是引擎判定「准备文件
      * 缺失」。这里做一次性搬迁，已经下载好的 500+MB 资源不用重下；搬完删掉空壳目录。
+     *
+     * 判「新布局是否就绪」必须看 `resources/horizon-resources.json` 本身，不能只看目录存在：
+     * 崩溃过的设备上，引擎或解包流程往往会留下一个空的 `files/resources`，那样会被误判成
+     * 「已经搬过了」，旧资源继续躺在 `files/horizon` 里，用户只能重下。
      */
     fun migrateLegacyHome(context: Context) {
         val base = context.getExternalFilesDir(null) ?: context.filesDir
         val legacy = File(base, "horizon")
         if (!legacy.isDirectory) return
-        // 新布局已经有 resources，或者旧目录里没有资源：直接清掉空壳
-        if (File(base, "resources").isDirectory || !File(legacy, "resources").isDirectory) {
-            runCatching { if (legacy.listFiles().isNullOrEmpty()) legacy.delete() }
-            return
+        val legacyRes = File(legacy, "resources")
+        val newRes = File(base, "resources")
+        val newReady = File(newRes, "horizon-resources.json").isFile
+        if (legacyRes.isDirectory && !newReady) {
+            // `resources` 是引擎的判定依据，单独搬：残缺的旧目标先清掉，
+            // 否则 mergeInto 会「目标已存在就跳过」，坏文件永远留在那儿
+            if (newRes.exists() && !runCatching { newRes.deleteRecursively() }.getOrDefault(false)) {
+                HorizonPrepLog.append(context, "旧 resources 清不掉，跳过迁移，留待下次启动重试")
+                return
+            }
+            if (!legacyRes.renameTo(newRes)) {
+                runCatching { legacyRes.copyRecursively(newRes, overwrite = true) }
+                runCatching { legacyRes.deleteRecursively() }
+            }
+            HorizonPrepLog.append(context, "已把 files/horizon/resources 迁回 files/resources")
         }
         mergeInto(legacy, base)
         runCatching { if (legacy.listFiles().isNullOrEmpty()) legacy.delete() }
