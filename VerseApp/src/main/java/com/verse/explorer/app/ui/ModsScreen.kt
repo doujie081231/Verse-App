@@ -1,5 +1,8 @@
 package com.verse.explorer.app.ui
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -28,6 +31,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import coil.compose.AsyncImage
+import com.verse.explorer.app.horizon.HorizonInstall
+import com.verse.explorer.app.horizon.HorizonPrep
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.effects.verseItemAppear
 import com.verse.explorer.app.ui.components.GlassCard
@@ -57,6 +62,28 @@ fun ModsScreen(
     var searchQuery by remember { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
+
+    // Rust 版模组只认 .hmod：Modrinth 的 Fabric/Forge jar 既没有对应 API、也不被引擎解析，
+    // 所以这里不是「下载」而是「导入」——用户在 playhorizon.dev/mods 或作者仓库拿到文件后塞进来
+    val horizonInstalled = remember { HorizonPrep.isInstalled(context) }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                HorizonInstall.importMod(context, uri)
+            }
+            Toast.makeText(
+                context,
+                result.fold(
+                    onSuccess = { "已导入 ${it.name}，重启游戏后生效" },
+                    onFailure = { it.message ?: "导入失败" }
+                ),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
 
     var favOnly by remember { mutableStateOf(false) }
     val favHits = remember(favOnly) {
@@ -152,6 +179,47 @@ fun ModsScreen(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
+
+            // Rust 版的模组入口：只能导入 .hmod，别让用户在列表里白点半天
+            if (horizonInstalled) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = VerseColors.PcOrange.copy(alpha = 0.10f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp, VerseColors.PcOrange.copy(alpha = 0.30f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.Info, null, Modifier.size(13.dp), VerseColors.PcOrange)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Rust 版只认 .hmod，Modrinth 的 Fabric/Forge 模组在这里跑不了",
+                            fontSize = 10.sp,
+                            color = VerseColors.PcTextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "导入 .hmod",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = VerseColors.PcOrange,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(VerseColors.PcOrange.copy(alpha = 0.18f))
+                                .clickable { importLauncher.launch(arrayOf("*/*")) }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+            }
 
             val display = if (favOnly) favHits else results
             when {

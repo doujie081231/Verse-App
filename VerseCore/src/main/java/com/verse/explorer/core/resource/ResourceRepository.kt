@@ -431,6 +431,86 @@ class ResourceRepository(
     }
 
     /**
+     * 下载单个资源文件并复制到任意目标文件夹。
+     *
+     * 用于 Rust 版（Horizon）这类不按 `versions/<id>/<folder>` 布局的实例：那里的材质包
+     * 固定读 `<家目录>/resourcepacks`，光影读 `<家目录>/shaderpacks`，没有版本子目录。
+     * 下载、SHA1 校验、同名覆盖、进度回调与 [downloadVersionForVersions] 共用同一套实现，
+     * 避免两处逻辑漂移（一边能续传一边不能这种）。
+     *
+     * @param targetFolders 目标目录列表，不存在会自动创建
+     * @return 实际写入的文件列表
+     */
+    suspend fun downloadVersionToFolders(
+        version: ResourceVersion,
+        targetFolders: List<File>,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (downloaded: Long, total: Long, speed: Long) -> Unit = { _, _, _ -> }
+    ): Result<List<File>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val primaryFile = version.primaryFile ?: version.files.firstOrNull()
+                ?: throw Exception("该版本没有可下载的文件")
+            if (primaryFile.url.isBlank()) {
+                throw Exception("下载链接为空，该资源可能暂时不可用")
+            }
+            if (targetFolders.isEmpty()) throw Exception("没有可写入的目标目录")
+
+            val safeName = (primaryFile.filename.ifBlank { "${version.id}.zip" })
+                .replace(Regex("""[^a-zA-Z0-9._\-]"""), "_")
+            val cacheDir = File(context.cacheDir, "assets").apply { mkdirs() }
+            val cacheFile = File(cacheDir, primaryFile.sha1.ifBlank { safeName })
+
+            try {
+                // 目标目录里已有同名同 SHA1 的文件就直接复用，装第二遍时不必重下
+                var reused = false
+                if (primaryFile.sha1.isNotBlank()) {
+                    val found = targetFolders.firstNotNullOfOrNull { dir ->
+                        val candidate = File(dir, safeName)
+                        if (!candidate.isFile || candidate.length() == 0L) return@firstNotNullOfOrNull null
+                        runCatching {
+                            if (FileUtils.calculateSha1(candidate)
+                                    .equals(primaryFile.sha1, ignoreCase = true)) candidate else null
+                        }.getOrNull()
+                    }
+                    if (found != null) {
+                        runCatching {
+                            found.copyTo(cacheFile, overwrite = true)
+                            onProgress(primaryFile.size, primaryFile.size, 0)
+                            reused = true
+                        }
+                    }
+                }
+                if (!reused) {
+                    smartClient.download(
+                        originalUrl = primaryFile.url,
+                        targetFile = cacheFile,
+                        expectedSha1 = primaryFile.sha1.ifBlank { null },
+                        knownSize = primaryFile.size,
+                        isCancelled = isCancelled,
+                        onProgress = { onProgress(it.downloaded, it.total, it.speed) }
+                    )
+                }
+
+                val installed = mutableListOf<File>()
+                targetFolders.forEach { dir ->
+                    if (!dir.isDirectory && !dir.mkdirs()) {
+                        throw IOException("无法创建目录: ${dir.absolutePath}")
+                    }
+                    val target = File(dir, safeName)
+                    if (target.exists() && !target.delete()) {
+                        throw IOException("无法覆盖已存在的文件: ${target.absolutePath}")
+                    }
+                    cacheFile.copyTo(target, overwrite = true)
+                    installed.add(target)
+                }
+                installed
+            } finally {
+                cacheFile.delete()
+            }
+        }
+    }
+
+    /**
      * 在 VERSIONS_DIR 下所有版本目录的 mods 子目录中查找同名且同 SHA1 的 mod 文件
      */
     private fun findExistingMod(versionsDir: File, fileName: String, expectedSha1: String): File? =

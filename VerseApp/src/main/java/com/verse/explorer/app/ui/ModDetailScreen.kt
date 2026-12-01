@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.navigation.NavHostController
+import com.verse.explorer.app.horizon.HorizonInstall
+import com.verse.explorer.app.horizon.HorizonLauncher
 import coil.compose.AsyncImage
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.VerseApplication
@@ -620,7 +622,11 @@ fun ModDetailScreen(
             installedVersions = withContext(Dispatchers.IO) {
                 VersionManager(GameConfig.getGameDir(context)).getLocalVersions()
             }
-            if (installedVersions.isEmpty()) {
+            // Java 版一个都没装时，材质包/光影仍能装进 Rust 版，
+            // 不该弹「先去装个游戏版本」的提示拦下来
+            if (installedVersions.isEmpty() &&
+                !HorizonInstall.supportsRustTarget(context, projectType)
+            ) {
                 showNoVersionsWarning = true
                 return@launch
             }
@@ -743,10 +749,11 @@ fun ModDetailScreen(
      */
     fun startDownloadForVersions(
         targetVersions: List<MinecraftVersion>,
-        selectedDeps: List<InstallDependencyItem> = emptyList()
+        selectedDeps: List<InstallDependencyItem> = emptyList(),
+        alsoHorizon: Boolean = false
     ) {
         val ver = selectedVersion ?: return
-        if (targetVersions.isEmpty()) return
+        if (targetVersions.isEmpty() && !alsoHorizon) return
         // 版本/整合包下载期间禁止其他下载（独占规则）
         if (!DownloadCenter.canStart(exclusive = false)) {
             Toast.makeText(context, "版本/整合包下载中，暂时无法进行其他下载", Toast.LENGTH_SHORT).show()
@@ -762,6 +769,11 @@ fun ModDetailScreen(
         downloadText = "准备下载..."
         val appContext = context.applicationContext
         val primary = ver.primaryFile ?: ver.files.firstOrNull()
+        // 「装到哪」在提交任务前算好，完成卡片与任务内部共用，避免两处文案不一致
+        val destLabel = buildList {
+            if (targetVersions.isNotEmpty()) add("${targetVersions.size} 个版本")
+            if (alsoHorizon) add("Rust 版")
+        }.joinToString("、")
         DownloadCenter.submit(
             key = itemKey,
             title = primary?.filename?.takeIf { it.isNotBlank() } ?: (project?.title ?: ver.versionNumber),
@@ -779,12 +791,21 @@ fun ModDetailScreen(
                                     ?: primaryFile?.filename ?: ver.versionNumber,
                                 subtitle = buildString {
                                     append(primaryFile?.filename ?: ver.versionNumber)
-                                    append(" · 已安装到 ${targetVersions.size} 个版本")
+                                    append(" · 已安装到 ")
+                                    append(destLabel)
                                 },
                                 iconUrl = project?.iconUrl
                             )
                         )
-                        downloadResult = true to "已安装到 ${targetVersions.size} 个版本"
+                        downloadResult = true to "已安装到 $destLabel"
+                        // Rust 版不会自动启用：引擎的资源包/光影开关在游戏内的界面上
+                        if (alsoHorizon) {
+                            Toast.makeText(
+                                context,
+                                "已装到 Rust 版，进游戏后在「资源包」或「视频设置 → 光影」里启用",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                         // 本体装完后接着装对话框里勾选的前置（含递归展开的前置的前置）
                         submitSelectedDeps(selectedDeps, targetVersions)
                     } else if (error != "已取消") {
@@ -794,7 +815,24 @@ fun ModDetailScreen(
                 }
             },
             task = { onProgress, isCancelled ->
-                repository.downloadVersionForVersions(projectType, ver, targetVersions.map { it.id }, isCancelled, onProgress).isSuccess
+                var ok = true
+                if (targetVersions.isNotEmpty()) {
+                    ok = repository.downloadVersionForVersions(
+                        projectType, ver, targetVersions.map { it.id }, isCancelled, onProgress
+                    ).isSuccess
+                }
+                // Rust 版没有 versions/<id>，落盘走家目录下的 resourcepacks/shaderpacks
+                if (ok && alsoHorizon) {
+                    val folder = HorizonInstall.folder(appContext, projectType)
+                    ok = if (folder == null) {
+                        false
+                    } else {
+                        repository.downloadVersionToFolders(
+                            ver, listOf(folder), isCancelled, onProgress
+                        ).isSuccess
+                    }
+                }
+                ok
             }
         )
     }
@@ -1335,6 +1373,8 @@ fun ModDetailScreen(
             } else {
                 installedVersions
             }
+            // Rust 版在不在可选目标里：要求 Rust 版已安装，且这个资源类型引擎真能吃
+            val rustTarget = HorizonInstall.supportsRustTarget(context, projectType)
             ResourceInstallDialog(
                 title = buildString {
                     append("安装 ")
@@ -1372,11 +1412,21 @@ fun ModDetailScreen(
                             else -> VerseColors.PcGreen.copy(alpha = 0.15f)
                         }
                     )
-                },
+                } + if (rustTarget) listOf(
+                    // 合成条目，不对应 versions/ 下的目录：确认后由 startDownloadForVersions
+                    // 单独落盘到 Rust 版家目录的 resourcepacks/shaderpacks
+                    VerseVersionItem(
+                        id = HorizonLauncher.VERSION_ID,
+                        typeLabel = "Rust 版",
+                        iconAsset = "icons/version_icon_grass.png",
+                        iconBg = VerseColors.PcOrange.copy(alpha = 0.15f)
+                    )
+                ) else emptyList(),
                 defaultSelectedId = installedVersions
                     .firstOrNull { it.id == SettingsRepository.getCustomSetting("last_version") }
                     ?.id
-                    ?: installableVersions.firstOrNull()?.id,
+                    ?: installableVersions.firstOrNull()?.id
+                    ?: if (rustTarget) HorizonLauncher.VERSION_ID else null,
                 dependencies = installDependencyItems,
                 // 点依赖条目 → 打开该前置自己的详情页（与 ZL2 `onDependencyClicked` 一致）
                 onDependencyClick = { item ->
@@ -1386,10 +1436,16 @@ fun ModDetailScreen(
                 onDismiss = { showInstallDialog = false },
                 onConfirm = { picked, pickedDeps ->
                     showInstallDialog = false
-                    val targets = picked.mapNotNull { item ->
-                        installedVersions.find { v -> v.id == item.id }
+                    // Rust 条目不来自 installedVersions（它是合成条目），单独拆出来走家目录落盘
+                    val toHorizon = picked.any { it.id == HorizonLauncher.VERSION_ID }
+                    val targets = picked
+                        .filter { it.id != HorizonLauncher.VERSION_ID }
+                        .mapNotNull { item ->
+                            installedVersions.find { v -> v.id == item.id }
+                        }
+                    if (targets.isNotEmpty() || toHorizon) {
+                        startDownloadForVersions(targets, pickedDeps, alsoHorizon = toHorizon)
                     }
-                    startDownloadForVersions(targets, pickedDeps)
                 }
             )
         }
