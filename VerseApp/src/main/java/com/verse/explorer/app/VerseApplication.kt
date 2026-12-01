@@ -102,6 +102,8 @@ class VerseApplication : Application(), ImageLoaderFactory {
         SettingsRepository.init(this)
         // Rust 版（Horizon）游戏语言默认中文：写 options.txt 的 lang 键，每个版本对齐一次
         runCatching { com.verse.explorer.app.horizon.HorizonLocale.ensureChinese(this) }
+        // 0.4.9 收编后的一次性修复：家目录搬回 files 根 + 清掉资源缺失崩溃留下的 safe-mode
+        runCatching { com.verse.explorer.app.horizon.HorizonPrep.repairAfterEngineUpgrade(this) }
         // 早期手机端自建派生包留下的内部 Java 版本：会出现在主页卡片，点了就走 JVM
         runCatching { com.verse.explorer.app.horizon.HorizonDatagenVersion.purge(this) }
         // 游戏/启动器写在存储里的图片（纹理、皮肤、截图）不要进系统相册：给相关根目录放 .nomedia

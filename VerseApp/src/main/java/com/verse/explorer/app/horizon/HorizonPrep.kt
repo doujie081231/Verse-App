@@ -67,17 +67,76 @@ object HorizonPrep {
      * 那边一旦不同步，就会出现「引擎写在 A、启动器去 B 看」——表现为刚下到一半就显示已安装，
      * 或者已经装好却每次都要重下。
      */
-    fun home(context: Context): File =
-        runCatching { dev.horizonlab.horizon.Storage.home(context) }
+    fun home(context: Context): File {
+        migrateLegacyHome(context)
+        return runCatching { dev.horizonlab.horizon.Storage.home(context) }
             .getOrElse {
                 val base = context.getExternalFilesDir(null) ?: context.filesDir
-                File(base, "horizon").apply { mkdirs() }
+                base.apply { mkdirs() }
             }
+    }
+
+    /**
+     * 把旧布局 `files/horizon/` 下的内容搬回 `files/` 根。
+     *
+     * 1.5.14-test1~test3 曾把家目录放在 `files/horizon` 子目录里，而 0.4.9 引擎的资源目录
+     * 固定是 `<external_data_path>/resources`（即 `files/resources`），于是引擎判定「准备文件
+     * 缺失」。这里做一次性搬迁，已经下载好的 500+MB 资源不用重下；搬完删掉空壳目录。
+     */
+    fun migrateLegacyHome(context: Context) {
+        val base = context.getExternalFilesDir(null) ?: context.filesDir
+        val legacy = File(base, "horizon")
+        if (!legacy.isDirectory) return
+        // 新布局已经有 resources，或者旧目录里没有资源：直接清掉空壳
+        if (File(base, "resources").isDirectory || !File(legacy, "resources").isDirectory) {
+            runCatching { if (legacy.listFiles().isNullOrEmpty()) legacy.delete() }
+            return
+        }
+        mergeInto(legacy, base)
+        runCatching { if (legacy.listFiles().isNullOrEmpty()) legacy.delete() }
+    }
+
+    /** 目录合并：目标不存在就整体改名，同名目录递归合并（同一文件系统，改名是瞬时的） */
+    private fun mergeInto(src: File, dst: File) {
+        src.listFiles().orEmpty().forEach { child ->
+            val target = File(dst, child.name)
+            when {
+                !target.exists() -> {
+                    if (!child.renameTo(target)) {
+                        runCatching { child.copyRecursively(target, overwrite = true) }
+                        runCatching { child.deleteRecursively() }
+                    }
+                }
+                child.isDirectory && target.isDirectory -> {
+                    mergeInto(child, target)
+                    runCatching { if (child.listFiles().isNullOrEmpty()) child.delete() }
+                }
+            }
+        }
+    }
 
     fun derivedZip(context: Context): File = File(home(context), "horizon-derived.zip")
 
     private const val PREFS = "horizon_state"
     private const val KEY_INSTALLED = "installed"
+    private const val KEY_REPAIRED_049 = "repaired_049"
+
+    /**
+     * 0.4.9 收编后的一次性修复：
+     * 1）旧布局 `files/horizon` 搬回 `files`（资源路径要与引擎一致）；
+     * 2）清掉 test1~test3 因「资源缺失」连续崩溃而写下的 safe-mode.txt / launch.pending。
+     *    不清的话，游戏会一直跑 OpenGL ES 兼容模式（更卡、没有 GPU 剔除），
+     *    而用户不知道要去档案页点「再试 Vulkan」。
+     */
+    fun repairAfterEngineUpgrade(context: Context) {
+        migrateLegacyHome(context)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_REPAIRED_049, false)) return
+        listOf("safe-mode.txt", "launch.pending", "vulkan-driver.pending").forEach { name ->
+            runCatching { File(context.filesDir, name).delete() }
+        }
+        prefs.edit().putBoolean(KEY_REPAIRED_049, true).apply()
+    }
 
     /** 准备流程跑完一次后置位，避免每次都重新探测（探测要加载引擎 so） */
     fun markInstalled(context: Context, installed: Boolean = true) {
@@ -162,37 +221,31 @@ object HorizonPrep {
     }
 
     /**
-     * 删除 Rust 版时保留的条目：存档、模组、光影、资源包、截图，以及派生包
-     * （派生包是共享数据，重装时再用，不必重新下载）。
-     */
-    private val KEEP_ON_DELETE = setOf(
-        "worlds", "saves", "mods", "shaderpacks", "resourcepacks", "screenshots",
-        "horizon-derived.zip"
-    )
-
-    /**
-     * 删除 Rust 版下载的游戏文件（引擎资源、库、版本目录等，约 700 MB）。
+     * 删除 Rust 版下载的游戏文件（引擎资源约 500 MB + 准备中间目录）。
      *
-     * 「已安装版本」里的删除对 Rust 版走这里：它没有 versions/\<id\> 目录，走通用的
-     * removeVersionFromDisk 只会失败。删除后 isEngineReady 自然变 false，列表里这条消失，
-     * 下次启动重新走准备流程。
+     * 注意家目录就是 `files` 根（与引擎一致），里面还住着 Java 版的 `minecraft/`、
+     * Verse 自己的 `VerseExplorerX/`、以及两版共用的 `saves/mods/shaderpacks`。
+     * 所以**只删 Horizon 独占的目录**，绝不做「除保留项外全删」。
      *
-     * @return 是否全部删成功；部分文件被占用时返回 false，让界面如实提示。
+     * @return 是否全部删成功；文件被占用时返回 false，让界面如实提示。
      */
     suspend fun deleteGameFiles(context: Context): Boolean = withContext(Dispatchers.IO) {
-        val dir = home(context)
-        if (!dir.isDirectory) {
-            runCatching { markInstalled(context, false) }
-            return@withContext true
+        val home = home(context)
+        val targets = linkedSetOf(
+            File(home, "resources"),
+            File(home, ".horizon-setup"),
+        )
+        runCatching {
+            targets += File(dev.horizonlab.horizon.Storage.appDir(context), "resources")
         }
         var ok = true
-        dir.listFiles().orEmpty().forEach { child ->
-            if (child.name in KEEP_ON_DELETE) return@forEach
-            val deleted = runCatching { child.deleteRecursively() }.getOrDefault(false)
-            if (!deleted && child.exists()) ok = false
+        targets.forEach { dir ->
+            if (!dir.exists()) return@forEach
+            val deleted = runCatching { dir.deleteRecursively() }.getOrDefault(false)
+            if (!deleted && dir.exists()) ok = false
         }
         runCatching { markInstalled(context, false) }
-        // 引擎的资源索引还留在 resources 里的话删干净，避免「删了还显示已安装」
+        // 引擎的资源索引还在的话不能假装删掉了，否则列表里这条不会消失
         if (ok && isEngineReady(context)) ok = false
         ok
     }

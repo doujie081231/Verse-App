@@ -30,12 +30,14 @@ public final class Storage {
     /** The player answered the first-start question (either way). */
     static final String ASKED = "storage-asked";
 
-    static File appDir(Context c) {
-        // 收编进 Verse 后必须独占子目录：Horizon 的家目录（resources/saves/mods/logs）
-        // 与其外置数据根不能混在同一层，否则引擎的清理动作会波及启动器自己的文件
-        File base = c.getExternalFilesDir(null);
-        if (base == null) base = c.getFilesDir();
-        File dir = new File(base, "horizon");
+    public static File appDir(Context c) {
+        // 0.4.9 起引擎把 `AndroidApp.external_data_path()` 直接当家目录，资源固定去
+        // <external_data_path>/resources 找（android_main.rs 里 HORIZON_RESOURCES 只在
+        // 未设置时才赋值）。这里再套一层子目录，引擎就会在 files/resources 找不到
+        // horizon-resources.json，直接判「准备文件缺失」，随后 no_resources 窗口在安卓上
+        // 用 EventLoop::new() 创建事件循环而 panic。所以必须与引擎保持一致：就是 files 根。
+        File dir = c.getExternalFilesDir(null);
+        if (dir == null) dir = c.getFilesDir();
         dir.mkdirs();
         return dir;
     }
