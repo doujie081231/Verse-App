@@ -28,6 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.verse.explorer.app.ui.guide.GuideAnchors
+import com.verse.explorer.app.ui.guide.guideAnchor
 import com.verse.explorer.app.ui.theme.VerseColors
 
 /**
@@ -89,7 +91,11 @@ internal fun TopNavBar(
                             screen?.let(onSelect)
                         }
                     }
-                }
+                },
+                // 引导要逐个入口挖洞讲解，所以每个入口单独登记一个锚点
+                modifier = Modifier.guideAnchor(
+                    GuideAnchors.navItem(screen?.route ?: item.label)
+                )
             )
         }
     }
@@ -115,12 +121,13 @@ private fun NavPillItem(
     label: String,
     active: Boolean,
     showLabel: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val background = if (active) VerseColors.PcTextPrimary else Color.Transparent
     val foreground = if (active) VerseColors.PcBgPrimary else VerseColors.PcTextSecondary
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(background)
             .clickable(

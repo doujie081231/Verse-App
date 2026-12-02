@@ -36,6 +36,10 @@ import com.verse.explorer.app.ui.theme.VerseColors
  * 只展示更新内容，并给出两个手动下载入口：
  *  - GitHub Release 页面（手机浏览器打开即可下载）
  *  - 网盘（夸克，国内网络更稳）
+ *
+ * 布局取舍：卡片尺寸保持原样（不为了多放内容去撑大弹窗），改成把竖向空间重新分配——
+ * 标题与「共 N 项」并到一行、三个按钮并成一行、底部提示压成一行小字，
+ * 省下来的高度全部给正文列表：同样 460dp 的卡片，一屏能多看到四到五条。
  */
 @Composable
 fun UpdateDialog(
@@ -53,7 +57,7 @@ fun UpdateDialog(
                 .heightIn(max = 460.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(VerseColors.PcBgActive)
-                .padding(20.dp)
+                .padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -63,11 +67,11 @@ fun UpdateDialog(
                         .background(VerseColors.PcAccent)
                 )
                 Spacer(Modifier.width(10.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "检测到版本更新 $versionName",
                         color = VerseColors.PcTextPrimary,
-                        fontSize = 17.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
                     if (releaseDate.isNotBlank()) {
@@ -78,12 +82,21 @@ fun UpdateDialog(
                         )
                     }
                 }
+                // 条目数放在标题行右侧：既告知总长度，又不再单独占一整行
+                if (items.isNotEmpty()) {
+                    Text(
+                        text = "共 ${items.size} 项",
+                        color = VerseColors.PcTextMuted,
+                        fontSize = 11.sp
+                    )
+                }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
+                    // 吃满标题与按钮之间的所有剩余高度（原来 fill=false 会按内容收缩）
+                    .weight(1f)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -100,6 +113,7 @@ fun UpdateDialog(
                                 text = "${index + 1}.",
                                 color = VerseColors.PcAccent,
                                 fontSize = 13.sp,
+                                lineHeight = 20.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(Modifier.width(8.dp))
@@ -107,62 +121,54 @@ fun UpdateDialog(
                                 text = item,
                                 color = VerseColors.PcTextSecondary,
                                 fontSize = 13.sp,
-                                lineHeight = 19.sp
+                                lineHeight = 20.sp
                             )
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "更新链接将通过系统外部浏览器打开，请手动下载安装包后覆盖安装",
-                color = VerseColors.PcTextMuted,
-                fontSize = 11.sp,
-                lineHeight = 16.sp
-            )
-            Spacer(Modifier.height(12.dp))
-
-            // 主入口：安装包直链（远端下发，浏览器点击即开始下载）；无直链时回退 Release 页面
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(VerseColors.PcAccent)
-                    .padding(vertical = 12.dp)
-                    .clickable { onOpenGitHub() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "下载最新安装包",
-                    color = if (isAccentLight()) Color.Black else Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+
+            // 三个入口并成一行：原先主按钮独占一行 + 下方两个按钮，光按钮就吃掉约 110dp
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(VerseColors.PcBgTertiary)
-                        .padding(vertical = 12.dp)
-                        .clickable { onOpenPan() },
+                        .weight(1.5f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(VerseColors.PcAccent)
+                        .padding(vertical = 11.dp)
+                        .clickable { onOpenGitHub() },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "网盘下载",
-                        color = VerseColors.PcTextSecondary,
-                        fontSize = 15.sp,
+                        text = "下载安装包",
+                        color = if (isAccentLight()) Color.Black else Color.White,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(11.dp))
                         .background(VerseColors.PcBgTertiary)
-                        .padding(vertical = 12.dp)
+                        .padding(vertical = 11.dp)
+                        .clickable { onOpenPan() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "网盘",
+                        color = VerseColors.PcTextSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(VerseColors.PcBgTertiary)
+                        .padding(vertical = 11.dp)
                         .clickable { onIgnore() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -170,11 +176,19 @@ fun UpdateDialog(
                     Text(
                         text = "忽略",
                         color = VerseColors.PcTextSecondary,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            // 提示压成一行 10sp：原来两行 11sp 加间距要占约 44dp
+            Text(
+                text = "链接将用浏览器打开，下载后覆盖安装即可",
+                color = VerseColors.PcTextMuted,
+                fontSize = 10.sp,
+                lineHeight = 14.sp
+            )
         }
     }
 }

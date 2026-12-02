@@ -316,15 +316,18 @@ fun MainScreen(
         // 点任务卡片可跳回任务所属页面（版本/整合包下载弹窗支持最小化-恢复）
         DownloadDock(navController = navController)
 
-        // 首次使用引导：只在主页、且没有更新弹窗抢焦点时出现。
-        // 中途退出不算看过（不写进度），下次进主页会重新引导。
-        if (guideVisible && updateInfo == null && currentRoute == Screen.Home.route) {
+        // 首次使用引导：从主页开始，之后沿顶部导航逐个页面讲解（每一步自己切页）。
+        // 因此显示条件不再限定在主页，只要求「引导还在」且「没有更新弹窗抢焦点」。
+        if (guideVisible && updateInfo == null) {
             VerseGuideOverlay(
                 steps = verseHomeGuideSteps,
                 onFinish = {
                     guideVisible = false
                     VerseGuideProgress.markPlayed(guideContext)
-                }
+                    // 讲解停在最后一个页面（反馈），结束时送回主页
+                    navigateToTab(navController, Screen.Home.route)
+                },
+                onNavigate = { route -> navigateToTab(navController, route) }
             )
         }
     }

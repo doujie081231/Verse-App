@@ -80,8 +80,11 @@ object GuideAnchors {
     /** 主页启动卡片 */
     const val Launch = "home_launch"
 
-    /** 顶部横向导航 */
+    /** 顶部横向导航（整条） */
     const val Nav = "top_nav"
+
+    /** 顶部导航里的单个入口，key 形如 nav_resources */
+    fun navItem(route: String): String = "nav_$route"
 }
 
 /**
@@ -152,7 +155,7 @@ object VerseGuideController {
 object VerseGuideProgress {
 
     /** 当前主页引导版本。改了步骤文案/顺序就把它 +1，老用户会重新看到 */
-    const val HOME_VERSION = 1
+    const val HOME_VERSION = 2
 
     private const val PREFS = "verse_guide"
     private const val KEY_HOME = "home_version"
@@ -172,39 +175,97 @@ object VerseGuideProgress {
     }
 }
 
-/** 一步引导：anchor 为 null 表示不挖洞（欢迎卡/结束卡），卡片居中 */
+/**
+ * 一步引导。
+ *
+ * @param anchor 为 null 表示不挖洞（欢迎卡），卡片居中
+ * @param route  非 null 时，进入这一步会先切到该页面，再指着导航上的对应入口讲；
+ *               用户不用自己去找，看完这一步页面已经在眼前
+ */
 data class GuideStep(
     val anchor: String?,
     val title: String,
-    val text: String
+    val text: String,
+    val route: String? = null
 )
 
-/** 主页首次使用引导的步骤。顺序即展示顺序 */
+/**
+ * 主页首次使用引导的步骤。顺序即展示顺序。
+ *
+ * 前半段讲主页的三张卡片，后半段沿顶部导航逐个页面过一遍：
+ * 每步先切到目标页面（route），再指着导航上那个图标讲，用户看完就认识路了。
+ * 最后一步停在「反馈」，点「开始使用」由调用方切回主页。
+ */
 val verseHomeGuideSteps: List<GuideStep> = listOf(
     GuideStep(
         anchor = null,
-        title = "欢迎使用 Verse Explorer X",
-        text = "主页由一张张卡片拼成：长按可以拖动位置，拖动边角可以缩放。下面用 4 步过一遍关键入口。"
+        title = "欢迎使用 Verse",
+        text = "Verse 是手机上的 Minecraft 启动器（完整名 Verse Explorer X），Java 版和 Rust 原生版都能跑。\n" +
+            "主页是一块块卡片：长按拖动换位置，拖右下角改大小，不喜欢可以直接删掉。\n" +
+            "下面用 11 步把主要入口和每个页面过一遍。"
     ),
     GuideStep(
         anchor = GuideAnchors.Account,
-        title = "账号卡片",
-        text = "点这里添加或切换 Minecraft 账号，微软登录和离线账号都在里面。"
+        title = "第一张：账号",
+        text = "添加或切换 Minecraft 账号。微软正版登录、离线账号、外置登录都在里面，登录后才能进正版服和联机。"
     ),
     GuideStep(
         anchor = GuideAnchors.Version,
-        title = "版本卡片",
-        text = "这里显示当前要启动的版本。点它打开已安装列表，下载新版本去顶部的「资源」。"
+        title = "第二张：版本",
+        text = "显示当前准备启动的版本。点它打开已安装列表，能装新版本、删旧版本、改这个版本的内存和 Java 参数。"
     ),
     GuideStep(
         anchor = GuideAnchors.Launch,
-        title = "启动游戏",
-        text = "选好版本后点这里启动。Java 版和 Rust 版都从这个按钮进。"
+        title = "第三张：启动",
+        text = "选好版本后点这里进游戏。Java 版和 Rust 版都从这一个按钮起，进游戏后触控按钮和面板会自动浮在画面上。"
     ),
     GuideStep(
         anchor = GuideAnchors.Nav,
-        title = "顶部导航",
-        text = "资源、联机、传输、账户、设置都在这里。模组、整合包、材质包、光影统一走「资源」。"
+        title = "右上角：页面导航",
+        text = "所有页面都收在这条导航里，图标代表页面、选中项才展开文字。\n" +
+            "再点一次当前项，整条会收成一个图标，把屏幕让给内容——想展开再点一下。\n" +
+            "接下来逐个看看每个页面是做什么的。"
+    ),
+    GuideStep(
+        anchor = GuideAnchors.navItem("resources"),
+        title = "资源",
+        text = "资源中心，所有下载都从这里进：版本、模组、整合包、材质包、光影，左侧分类切换。\n" +
+            "搜到的东西能直接装进对应版本；材质包和光影也可以选择装给 Rust 版。",
+        route = "resources"
+    ),
+    GuideStep(
+        anchor = GuideAnchors.navItem("lan"),
+        title = "联机",
+        text = "和朋友一起玩。陶瓦联机开房间、加别人的房间；红石联机走中转隧道，把本机地址给别人就能连。\n" +
+            "仅支持 Java 版，进游戏后再到控制面板右栏操作。",
+        route = "lan"
+    ),
+    GuideStep(
+        anchor = GuideAnchors.navItem("transfer"),
+        title = "传输",
+        text = "和电脑（VersePC2）或其他设备互传文件，不需要数据线。\n" +
+            "发送方拿到 8 位识别码，接收方输进去就连上，点对点直传并做 SHA-256 校验，服务器不中转文件内容。",
+        route = "transfer"
+    ),
+    GuideStep(
+        anchor = GuideAnchors.navItem("accounts"),
+        title = "账户",
+        text = "管理登录状态和皮肤。左右拖动切换账号，最左侧是添加；微软、离线、外置登录都支持，还能进皮肤库换肤。",
+        route = "accounts"
+    ),
+    GuideStep(
+        anchor = GuideAnchors.navItem("settings"),
+        title = "设置",
+        text = "全局设置都在这里：内存、渲染、下载源、外观、语言、控制布局。\n" +
+            "改完立即生效，不用重启应用。",
+        route = "settings"
+    ),
+    GuideStep(
+        anchor = GuideAnchors.navItem("console"),
+        title = "反馈",
+        text = "遇到问题来这里提。选好分类（Java、下载、启动、其他），写清现象，日志和截图可以一起带上——\n" +
+            "带日志的反馈定位快得多。最后点「开始使用」回到主页。",
+        route = "console"
     )
 )
 
@@ -218,6 +279,7 @@ val verseHomeGuideSteps: List<GuideStep> = listOf(
 fun VerseGuideOverlay(
     steps: List<GuideStep>,
     onFinish: () -> Unit,
+    onNavigate: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (steps.isEmpty()) return
@@ -225,6 +287,12 @@ fun VerseGuideOverlay(
     var index by rememberSaveable { mutableStateOf(0) }
     val safeIndex = index.coerceIn(0, steps.lastIndex)
     val step = steps[safeIndex]
+
+    // 进入带 route 的步骤时先切页：讲哪个页面就把哪个页面摆到用户眼前。
+    // 切页由外部注入，引导层不依赖导航实现，也能在测试里单独渲染。
+    LaunchedEffect(safeIndex) {
+        steps[safeIndex].route?.let(onNavigate)
+    }
 
     var originX by remember { mutableStateOf(0f) }
     var originY by remember { mutableStateOf(0f) }
