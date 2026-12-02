@@ -246,6 +246,8 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
             }
 
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            // 常亮 + 满频 + 最高刷新率：厂商游戏空间识别游戏、给到游戏调度的依据之一
+            com.verse.explorer.app.game.GameWindow.apply(this)
             setupImmersiveMode()
 
             MenuSetting.init(getFilesDir())

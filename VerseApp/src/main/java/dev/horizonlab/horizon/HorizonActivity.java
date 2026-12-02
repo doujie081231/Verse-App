@@ -58,7 +58,70 @@ public class HorizonActivity extends NativeActivity {
         addContentView(sink, new ViewGroup.LayoutParams(1, 1));
         renewAccount();
         hideSystemBars();
+        applyGameWindow();
         watchKeyboard();
+    }
+
+    /**
+     * 让系统和厂商游戏空间把这一帧当成「正在跑的游戏」。
+     *
+     * 清单里的 isGame / appCategory 只解决「归类」，vivo（OriginOS 游戏魔盒）、
+     * OPPO、荣耀这些 ROM 还会看运行期特征：常亮、满频、最高刷新率，以及 Android 12+
+     * 的 GameManager 会话上报。这四项在这里一并声明，缺一项都可能只拿到普通应用调度。
+     */
+    private void applyGameWindow() {
+        try {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            getWindow().setSustainedPerformanceMode(true);
+        } catch (Throwable ignored) {
+            // 老 ROM 没有这个窗口标志，忽略
+        }
+        applyMaxRefreshRate();
+        reportGameSession(true);
+    }
+
+    /** 把窗口切到这块屏支持的最高刷新率，不要停在系统默认的 60Hz。 */
+    private void applyMaxRefreshRate() {
+        try {
+            android.hardware.display.DisplayManager dm =
+                    (android.hardware.display.DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+            android.view.Display d = dm == null ? null : dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+            if (d == null) return;
+            android.view.Display.Mode best = null;
+            for (android.view.Display.Mode m : d.getSupportedModes()) {
+                if (best == null
+                        || m.getRefreshRate() > best.getRefreshRate()
+                        || (m.getRefreshRate() == best.getRefreshRate()
+                            && m.getPhysicalWidth() * m.getPhysicalHeight()
+                               > best.getPhysicalWidth() * best.getPhysicalHeight())) {
+                    best = m;
+                }
+            }
+            if (best == null) return;
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (lp.preferredDisplayModeId != best.getModeId()) {
+                lp.preferredDisplayModeId = best.getModeId();
+                getWindow().setAttributes(lp);
+            }
+        } catch (Throwable ignored) {
+            // 部分 ROM 的 DisplayManager 会抛，保持系统默认
+        }
+    }
+
+    /** 上报/结束系统游戏会话（Android 12+）。不支持 GameManager 的 ROM 直接跳过。 */
+    private void reportGameSession(boolean active) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return;
+        try {
+            android.app.GameManager gm =
+                    (android.app.GameManager) getSystemService(Context.GAME_SERVICE);
+            if (gm == null || gm.getGameMode() == android.app.GameManager.GAME_MODE_UNSUPPORTED) return;
+            android.app.GameState state = active
+                    ? new android.app.GameState(false, android.app.GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE)
+                    : new android.app.GameState(false, android.app.GameState.MODE_NONE);
+            gm.setGameState(state);
+        } catch (Throwable ignored) {
+            // 厂商裁剪掉的实现
+        }
     }
 
     /** Tells the game how tall the soft keyboard is, so the chat can sit above it. */
@@ -171,6 +234,14 @@ public class HorizonActivity extends NativeActivity {
         applyCutout(this);
         renewAccount();
         hideSystemBars();
+        // 从后台回来时窗口属性可能被系统重置，重新申明一次游戏窗口特征。
+        applyGameWindow();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        reportGameSession(false);
     }
 
     /** 0 short edges, 1 never (letterbox past the camera), 2 always. */

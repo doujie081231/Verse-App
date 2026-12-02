@@ -86,6 +86,18 @@
         <meta-data
             android:name="com.android.graphics.intervention.angle.allowAngle"
             android:value="false" />
+        <!--
+          厂商私有兜底标记。isGame / appCategory 是 AOSP 口径，已经声明在上面；
+          但部分 ROM 的游戏空间并不只看这两个（未上架应用尤其），社区里流传的私有键
+          就一并写上。系统不认这些键时按未知 meta-data 忽略，没有副作用；
+          认的时候多一次「这是游戏」的判定机会。
+        -->
+        <meta-data
+            android:name="com.vivo.game.app"
+            android:value="true" />
+        <meta-data
+            android:name="android.app.category"
+            android:value="game" />
 
         <activity
             android:name=".MainActivity"

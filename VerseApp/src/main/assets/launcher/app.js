@@ -1058,9 +1058,19 @@ function fire(action, payload = {}) {
 
 /* ---- navigation (the mock's go) ---- */
 let currentPage = null;
+/* 返回键用的页面栈：记下「从哪一页点进来的」，按返回就逐级退回去。
+   以前这里靠 window.history：每次 go() 都 pushState，back() 里又调 history.back()，
+   于是手机返回键在历史里来回跳（页面 → 主页 → 旧页面 → …），永远到不了「退无可退」，
+   也就永远回不到 Verse。现在 URL 只做展示（replaceState），返回由这个栈说了算。 */
+const navStack = [];
+const NAV_MAX = 32;
 function go(p, record = true) {
   if (!$('' + p) || !$('' + p).classList.contains('page')) p = 'home';
   if (currentPage === p) return;
+  if (record && currentPage) {
+    navStack.push(currentPage);
+    if (navStack.length > NAV_MAX) navStack.shift();
+  }
   const back = currentPage !== null && PAGE_ORDER.indexOf(p) < PAGE_ORDER.indexOf(currentPage);
   document.querySelectorAll('.page').forEach(x => {
     x.classList.remove('motion-in', 'motion-back');
@@ -1086,8 +1096,8 @@ function go(p, record = true) {
   currentPage = p;
   window.scrollTo(0, 0);
   if (location.hash !== '#' + p) {
-    try { history[record ? 'pushState' : 'replaceState'](null, '', '#' + p); }
-    catch (e) { location.hash = p; }
+    // 只改地址栏，不写历史：返回键的层级由 navStack 管，两条历史叠在一起会互相打脸。
+    try { history.replaceState(null, '', '#' + p); } catch (e) { }
   }
   const tab = document.querySelector('.tabs button.active');
   if (tab) {
@@ -1139,12 +1149,14 @@ window.HorizonUI = {
     toast(t('Вход не выполнен: ', 'Sign-in failed: ') + error);
   },
   // 返回键：页面内能退就退，退无可退时返回 false，由壳层结束 Activity 回到 Verse 首页。
-  // 之前这个函数没有返回值，壳层又无条件 return，导致在主页按返回永远没反应。
+  // 顺序：关掉弹层 → 回到上一页（navStack）→ 回到主页 → 什么都不剩，交还给壳层。
   back() {
     if (pickerOpen()) { closePicker(); return true; }
-    if (currentPage === 'controls') { go('settings'); return true; }
-    if (currentPage && currentPage !== 'home') { go('home'); return true; }
-    if (window.history.length > 1) { window.history.back(); return true; }
+    while (navStack.length) {
+      const prev = navStack.pop();
+      if (prev && prev !== currentPage) { go(prev, false); return true; }
+    }
+    if (currentPage && currentPage !== 'home') { go('home', false); return true; }
     return false;
   },
   notify: s => toast(s),
