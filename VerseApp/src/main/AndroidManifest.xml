@@ -189,6 +189,7 @@
             android:name=".ui.FileManagerActivity"
             android:exported="false"
             android:theme="@style/Theme.VerseExplorer"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation|uiMode|locale|layoutDirection"
             android:screenOrientation="sensorLandscape"
             android:hardwareAccelerated="true" />

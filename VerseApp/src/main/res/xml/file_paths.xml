@@ -15,4 +15,15 @@
     <cache-path
         name="horizon"
         path="horizon/" />
+    <!-- 文件管理器分享：游戏目录/Rust 家在外部私有目录，配置文件在内部目录，
+         用户也可能浏览到公共存储，三条路径都要覆盖，否则 getUriForFile 会抛异常 -->
+    <external-files-path
+        name="fm_external_files"
+        path="." />
+    <files-path
+        name="fm_internal_files"
+        path="." />
+    <external-path
+        name="fm_storage"
+        path="." />
 </paths>

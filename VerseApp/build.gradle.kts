@@ -28,8 +28,8 @@ android {
         applicationId = "com.verse.explorer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 227
-        versionName = "1.6.3-test3"
+        versionCode = 228
+        versionName = "1.6.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -222,6 +222,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("org.tukaani:xz:1.10")
+    // 文件管理器的 ZIP 读写：commons-compress 不支持加密 ZIP，zip4j 补上 AES-256 与密码
+    implementation("net.lingala.zip4j:zip4j:2.11.5")
     // Markdown 渲染(与 PC 端一致:Modrinth body 使用 CommonMark 规则)
     implementation("io.noties.markwon:core:4.6.2")
     // 游戏内虚拟操控依赖
