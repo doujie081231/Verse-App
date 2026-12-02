@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.sp
 import com.verse.explorer.app.ui.HomeAvatar
 import com.verse.explorer.app.ui.LoaderBadge
 import com.verse.explorer.app.ui.VersionIcon
+import com.verse.explorer.app.ui.guide.GuideAnchors
+import com.verse.explorer.app.ui.guide.guideAnchor
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.cardgrid.model.CardInteraction
 import com.verse.explorer.cardgrid.model.CardSizeClass
@@ -61,6 +63,7 @@ fun CardState.AccountCardContent() {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .guideAnchor(GuideAnchors.Account)
             .homeCardTap {
                 if (currentInteraction == CardInteraction.Idle) hub.onGoAccounts()
             }
@@ -80,6 +83,7 @@ fun CardState.CurrentVersionCardContent() {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .guideAnchor(GuideAnchors.Version)
             .homeCardTap {
                 if (currentInteraction == CardInteraction.Idle) hub.onOpenVersions()
             }
@@ -144,7 +148,12 @@ fun CardState.LaunchCardContent() {
     val enabled = hub.currentVersionId != null && !hub.launching
     val textColor = if (enabled) VerseColors.PcAccentText else VerseColors.PcAccentText.copy(alpha = 0.45f)
 
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .guideAnchor(GuideAnchors.Launch),
+        contentAlignment = Alignment.Center
+    ) {
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))

@@ -29,6 +29,14 @@ import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.components.ModpackImportFlow
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.UpdateDialog
+import com.verse.explorer.app.ui.guide.GuideAnchorRegistry
+import com.verse.explorer.app.ui.guide.GuideAnchors
+import com.verse.explorer.app.ui.guide.LocalGuideAnchors
+import com.verse.explorer.app.ui.guide.VerseGuideController
+import com.verse.explorer.app.ui.guide.VerseGuideOverlay
+import com.verse.explorer.app.ui.guide.VerseGuideProgress
+import com.verse.explorer.app.ui.guide.guideAnchor
+import com.verse.explorer.app.ui.guide.verseHomeGuideSteps
 import com.verse.explorer.app.ui.theme.VerseColors
 import soup.compose.material.motion.animation.rememberSlideDistance
 
@@ -117,6 +125,16 @@ fun MainScreen(
 
     val showSidebar = currentRoute in allSidebarRoutes
 
+    // 首次使用引导：锚点注册表挂在主页内容之上，遮罩画在导航栏与下载浮层之上
+    val guideRegistry = remember { GuideAnchorRegistry() }
+    val guideContext = LocalContext.current
+    var guideVisible by remember { mutableStateOf(!VerseGuideProgress.isPlayed(guideContext)) }
+    // 长按品牌标识重看：控制器 tick 一变就重新拉起引导
+    val guideReplayTick = VerseGuideController.replayTick
+    LaunchedEffect(guideReplayTick) {
+        if (guideReplayTick > 0) guideVisible = true
+    }
+
     // 启动时自动检查更新（迁移 ZL2 checkOnAppStart）：
     // 1 小时限速，避免每次启动都请求；启动检查会跳过用户已忽略的版本
     val context = LocalContext.current
@@ -171,6 +189,7 @@ fun MainScreen(
     val customBgScrimAlpha =
         0.60f * (100 - VersePersonalization.backgroundOpacity) / 100f
 
+    CompositionLocalProvider(LocalGuideAnchors provides guideRegistry) {
     Box(modifier = Modifier.fillMaxSize()) {
         // 采样源层:自定义背景 + 页面内容
         Box(modifier = Modifier.fillMaxSize()) {
@@ -282,6 +301,7 @@ fun MainScreen(
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(top = 6.dp, end = 10.dp)
+                    .guideAnchor(GuideAnchors.Nav)
             )
         }
         // 挂在导航外层:无论当前处于哪个页面,分享导入弹窗都能弹出
@@ -295,6 +315,19 @@ fun MainScreen(
         // 全局下载浮层:底部总进度条 + 可展开任务面板，任意页面可见；
         // 点任务卡片可跳回任务所属页面（版本/整合包下载弹窗支持最小化-恢复）
         DownloadDock(navController = navController)
+
+        // 首次使用引导：只在主页、且没有更新弹窗抢焦点时出现。
+        // 中途退出不算看过（不写进度），下次进主页会重新引导。
+        if (guideVisible && updateInfo == null && currentRoute == Screen.Home.route) {
+            VerseGuideOverlay(
+                steps = verseHomeGuideSteps,
+                onFinish = {
+                    guideVisible = false
+                    VerseGuideProgress.markPlayed(guideContext)
+                }
+            )
+        }
+    }
     }
 }
 

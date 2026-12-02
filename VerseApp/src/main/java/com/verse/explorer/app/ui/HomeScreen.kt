@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -204,11 +206,20 @@ fun HomeScreen(
 
         // 左下角品牌标识：样式取自 VersePC2 启动页标题（font-weight 800、-0.03em 字距，
         // 前半为主色文字、后半为「主色 → 次要色」的水平渐变）。
-        // 纯文本无手势，不会挡住下面可拖动的卡片网格。
+        // 纯文本无拖动/点击手势，不会挡住下面可拖动的卡片网格；
+        // 唯一的例外是长按——重看首次使用引导（测试与演示用，不占界面空间）。
         VerseBrandMark(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = 24.dp, bottom = 10.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onLongPress = {
+                            com.verse.explorer.app.ui.guide.VerseGuideProgress.reset(context)
+                            com.verse.explorer.app.ui.guide.VerseGuideController.requestReplay()
+                        }
+                    )
+                }
         )
 
         if (!launchOverlayDismissed &&
