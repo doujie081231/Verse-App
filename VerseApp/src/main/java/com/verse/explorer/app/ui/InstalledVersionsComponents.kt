@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.MoreVert
@@ -234,6 +235,16 @@ internal fun VersionItemLayout(
                         contentDescription = "置顶"
                     )
                 }
+            }
+
+            // 文件管理：直接进内置文件管理页。入口常驻在条上而不是藏在菜单里，
+            // 因为「换 mod / 清存档 / 改 options.txt」是高频操作
+            IconButton(onClick = { onOpenFolder("") }) {
+                Icon(
+                    modifier = Modifier.size(24.dp),
+                    imageVector = Icons.Outlined.Folder,
+                    contentDescription = "文件管理"
+                )
             }
 
             // 版本设置

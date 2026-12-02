@@ -143,7 +143,6 @@ internal fun VersionOverviewContent(
 ) {
     val context = LocalContext.current
     val displayVersion = version ?: MinecraftVersion(id = versionId, type = VersionType.RELEASE)
-    var browserDir by remember { mutableStateOf<File?>(null) }
 
     Column(
         modifier = Modifier
@@ -217,7 +216,8 @@ internal fun VersionOverviewContent(
                             val gameDir = GameConfig.getGameDir(context)
                             if (isolateGameDir) File(GameConfig.getVersionsDir(gameDir), versionId) else gameDir
                         }
-                        browserDir = if (sub.isBlank()) base else File(base, sub)
+                        val target = if (sub.isBlank()) base else File(base, sub)
+                        FileManagerActivity.start(context, target, label)
                     }
                 }
                 ActionPill(text = "用其他应用打开") {
@@ -231,10 +231,6 @@ internal fun VersionOverviewContent(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
-    }
-
-    browserDir?.let { dir ->
-        FolderBrowserDialog(title = "版本文件夹", startDir = dir, onDismiss = { browserDir = null })
     }
 }
 
@@ -568,7 +564,6 @@ internal fun VersionFolderTab(
     var loading by remember { mutableStateOf(true) }
     var pendingDelete by remember { mutableStateOf<File?>(null) }
     var reloadTick by remember { mutableIntStateOf(0) }
-    var showFolderBrowser by remember { mutableStateOf(false) }
 
     val dir = remember(versionId, subDir, isolateGameDir) {
         val gameDir = GameConfig.getGameDir(context)
@@ -629,8 +624,8 @@ internal fun VersionFolderTab(
             PcButton(
                 text = "打开文件夹",
                 // 游戏目录在 Android/data 或应用内部目录下，系统/第三方文件管理器无权访问，
-                // 这里直接用应用内浏览窗口展示目录内容（与其他安卓启动器一致）
-                onClick = { showFolderBrowser = true },
+                // 这里进应用内的文件管理页（可浏览、可增删改）
+                onClick = { FileManagerActivity.start(context, dir, title) },
                 variant = PcButtonVariant.OUTLINE
             )
             PcButton(
@@ -680,9 +675,5 @@ internal fun VersionFolderTab(
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("取消") } }
         )
-    }
-
-    if (showFolderBrowser) {
-        FolderBrowserDialog(title = title, startDir = dir, onDismiss = { showFolderBrowser = false })
     }
 }

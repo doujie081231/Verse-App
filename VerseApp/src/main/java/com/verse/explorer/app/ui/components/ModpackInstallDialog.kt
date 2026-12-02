@@ -237,14 +237,16 @@ fun ModpackInstallDialog(
         ) {
             // 标题 + 整合包图标 + 实时速度（下载任务每秒上报，B/s → KB/s → MB/s）
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(VerseColors.PcBgActive),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (!state.iconUrl.isNullOrBlank()) {
+                // 只有在线整合包带图标；本地导入的 zip/mrpack 没有图标来源，
+                // 以前会留一个空方块占位，现在直接不显示
+                if (!state.iconUrl.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(VerseColors.PcBgActive),
+                        contentAlignment = Alignment.Center
+                    ) {
                         AsyncImage(
                             model = state.iconUrl,
                             contentDescription = null,
@@ -252,8 +254,8 @@ fun ModpackInstallDialog(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                    Spacer(Modifier.width(10.dp))
                 }
-                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         when {

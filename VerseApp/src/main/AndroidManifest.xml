@@ -182,6 +182,16 @@
             android:name=".ui.lab.EffectsLabActivity"
             android:exported="false"
             android:theme="@style/Theme.VerseExplorer" />
+
+        <!-- 内置文件管理页（已安装版本 → 文件夹入口）：游戏目录在 Android/data 下，
+             第三方文件管理器读不到，只能在应用内浏览与增删改 -->
+        <activity
+            android:name=".ui.FileManagerActivity"
+            android:exported="false"
+            android:theme="@style/Theme.VerseExplorer"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation|uiMode|locale|layoutDirection"
+            android:screenOrientation="sensorLandscape"
+            android:hardwareAccelerated="true" />
         <!-- 触控布局编辑器（设置 → 触控布局 → 本地布局「编辑」）：独立画布编辑布局 json -->
         <activity
             android:name=".ui.game.LayoutEditorActivity"

@@ -148,8 +148,6 @@ fun InstalledVersionsScreen(navController: NavHostController) {
         mutableStateOf(VersionOrderStore.get(context, activeDirPath))
     }
     var cleanupPlan by remember { mutableStateOf<CleanupPlan?>(null) }
-    // 应用内目录浏览（游戏目录在应用私有路径，外部文件管理器无权访问）
-    var browserDir by remember { mutableStateOf<File?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
@@ -303,7 +301,13 @@ fun InstalledVersionsScreen(navController: NavHostController) {
                         activeDirPath = GameConfig.activeDirPath(context)
                         viewModel.loadLocalVersions()
                     },
-                    onOpen = { browserDir = GameConfig.getGameDir(context) }
+                    onOpen = {
+                        FileManagerActivity.start(
+                            context,
+                            GameConfig.getGameDir(context),
+                            "游戏目录"
+                        )
+                    }
                 )
 
                 Spacer(modifier = Modifier.weight(1f))
@@ -507,7 +511,14 @@ fun InstalledVersionsScreen(navController: NavHostController) {
                                             } else {
                                                 File(GameConfig.getVersionsDir(GameConfig.getGameDir(context)), version.id)
                                             }
-                                            browserDir = if (sub.isBlank()) base else File(base, sub)
+                                            val target = if (sub.isBlank()) base else File(base, sub)
+                                            FileManagerActivity.start(
+                                                context,
+                                                target,
+                                                if (com.verse.explorer.app.horizon.HorizonLauncher
+                                                        .isHorizonVersion(version.id)
+                                                ) "Rust 版文件" else version.id
+                                            )
                                         },
                                         onTogglePin = { pinned ->
                                             VersionMetaRepository.setPinned(context, version.id, pinned)
@@ -537,10 +548,6 @@ fun InstalledVersionsScreen(navController: NavHostController) {
         onHandled = { importUri = null },
         onImported = { viewModel.loadLocalVersions() }
     )
-
-    browserDir?.let { dir ->
-        FolderBrowserDialog(title = "文件夹", startDir = dir, onDismiss = { browserDir = null })
-    }
 
     if (showDeleteConfirm != null) {
         val deletingId = showDeleteConfirm!!
