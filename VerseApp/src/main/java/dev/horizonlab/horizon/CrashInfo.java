@@ -11,7 +11,7 @@ import java.util.List;
 
 /**
  * What the launcher knows about a game that ended badly. The game runs in its own process
- * (":game"), so this process outlives a crash and reads, after the fact:
+ * (":horizon"), so this process outlives a crash and reads, after the fact:
  * <ul>
  * <li>{@code crash-last.txt} in internal storage, written by the game on a panic or a fatal error
  * (android_main.rs) or by the Java uncaught-exception handler ({@link #install}): the exact reason,
@@ -42,7 +42,7 @@ final class CrashInfo {
         return new File(c.getFilesDir(), "game.running");
     }
 
-    /** The game process starts: marks it running, forgets the last crash. Called in :game. */
+    /** The game process starts: marks it running, forgets the last crash. Called in :horizon. */
     static void begin(Context c) {
         last(c).delete();
         try {
@@ -119,7 +119,7 @@ final class CrashInfo {
             report = false;
             for (android.app.ApplicationExitInfo e : list) {
                 String name = e.getProcessName();
-                if (name == null || !name.endsWith(":game") || e.getTimestamp() < started - 2000) continue;
+                if (name == null || !name.endsWith(":horizon") || e.getTimestamp() < started - 2000) continue;
                 int status = e.getStatus();
                 String why = e.getDescription();
                 switch (e.getReason()) {
@@ -179,7 +179,7 @@ final class CrashInfo {
             List<ActivityManager.RunningAppProcessInfo> list = am.getRunningAppProcesses();
             if (list == null) return false;
             for (ActivityManager.RunningAppProcessInfo p : list) {
-                if (p.processName != null && p.processName.endsWith(":game")) return true;
+                if (p.processName != null && p.processName.endsWith(":horizon")) return true;
             }
         } catch (Exception ignored) {
         }

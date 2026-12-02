@@ -264,10 +264,14 @@
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|smallestScreenSize"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <!-- Rust 版独立进程。不能复用 :game：Java 版 GameActivity 也在 :game，
+             而 VerseApplication 对 Rust 进程跳过全部初始化（不建库、不 init JRE、
+             不 init SettingsRepository），共用会让 Java 版一进游戏就抛
+             「SettingsRepository 未初始化」。独立进程同样满足「退出只杀游戏进程」。 -->
         <activity
             android:name="dev.horizonlab.horizon.HorizonActivity"
             android:exported="false"
-            android:process=":game"
+            android:process=":horizon"
             android:screenOrientation="sensorLandscape"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustNothing|stateHidden"

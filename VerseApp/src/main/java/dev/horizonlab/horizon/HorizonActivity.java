@@ -48,7 +48,7 @@ public class HorizonActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        // The game is its own process (":game"): the launcher survives a crash and shows it.
+        // The game is its own process (":horizon"): the launcher survives a crash and shows it.
         CrashInfo.install(getApplicationContext());
         CrashInfo.begin(getApplicationContext());
         applyCutout(this);
