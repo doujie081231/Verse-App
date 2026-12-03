@@ -15,6 +15,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Extension
@@ -95,6 +97,11 @@ fun InstalledModsScreen(
     var pendingDelete by remember { mutableStateOf<LocalModFile?>(null) }
     var infoMod by remember { mutableStateOf<LocalModFile?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
+
+    // 搜索 + 排序（用户建议：模组管理里按名字找、按大小/时间排）
+    var searchQuery by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf(ModSort.NAME) }
+    var sortAscending by remember { mutableStateOf(true) }
 
     suspend fun reload() {
         loading = true
@@ -216,6 +223,20 @@ fun InstalledModsScreen(
         }
     }
 
+    // 过滤 + 排序后的列表（搜索匹配显示名与文件名，排序按名称/大小/修改时间）
+    val visibleMods = remember(mods, searchQuery, sortMode, sortAscending) {
+        val q = searchQuery.trim()
+        val filtered = if (q.isEmpty()) mods else mods.filter { m ->
+            m.name.contains(q, ignoreCase = true) || m.fileName.contains(q, ignoreCase = true)
+        }
+        val cmp = when (sortMode) {
+            ModSort.NAME -> compareBy<LocalModFile> { it.name.lowercase() }
+            ModSort.SIZE -> compareBy { it.file.toFile().length() }
+            ModSort.MODIFIED -> compareBy { it.file.toFile().lastModified() }
+        }
+        filtered.sortedWith(if (sortAscending) cmp else cmp.reversed())
+    }
+
     toast?.let { message ->
         LaunchedEffect(message) {
             android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
@@ -289,7 +310,8 @@ fun InstalledModsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "已安装 ${mods.size} 个模组",
+                    text = if (searchQuery.isBlank()) "已安装 ${mods.size} 个模组"
+                    else "匹配 ${visibleMods.size} / ${mods.size} 个模组",
                     fontSize = 12.sp,
                     color = VerseColors.PcTextMuted,
                     modifier = Modifier.weight(1f)
@@ -331,6 +353,57 @@ fun InstalledModsScreen(
                     enabled = !checking && !applying,
                     variant = PcButtonVariant.OUTLINE
                 )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // 搜索 + 排序：模组多起来以后按名字找、按大小/时间排
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    placeholder = { Text("搜索模组", fontSize = 12.sp, color = VerseColors.PcTextMuted) },
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                    leadingIcon = {
+                        Icon(Icons.Outlined.Search, null, Modifier.size(16.dp), VerseColors.PcTextMuted)
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Outlined.Close, "清空", Modifier.size(15.dp), VerseColors.PcTextMuted)
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = VerseColors.PcAccent,
+                        unfocusedBorderColor = VerseColors.PcBorder,
+                        cursorColor = VerseColors.PcAccent,
+                        focusedTextColor = VerseColors.PcTextPrimary,
+                        unfocusedTextColor = VerseColors.PcTextPrimary
+                    ),
+                    modifier = Modifier.weight(1f).height(44.dp)
+                )
+                PcButton(
+                    text = sortMode.label,
+                    onClick = { sortMode = sortMode.next() },
+                    variant = PcButtonVariant.OUTLINE
+                )
+                IconButton(
+                    onClick = { sortAscending = !sortAscending },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Text(
+                        text = if (sortAscending) "↑" else "↓",
+                        fontSize = 14.sp,
+                        color = VerseColors.PcTextSecondary
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -379,13 +452,25 @@ fun InstalledModsScreen(
                         }
                     }
                 }
+                visibleMods.isEmpty() && mods.isNotEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.Search, null, Modifier.size(40.dp), VerseColors.PcTextMuted)
+                            Text("没有匹配的模组", fontSize = 13.sp, color = VerseColors.PcTextMuted)
+                            Text("清空搜索词查看全部", fontSize = 11.sp, color = VerseColors.PcTextMuted)
+                        }
+                    }
+                }
                 else -> {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
-                        itemsIndexed(mods, key = { _, m -> m.fileName + "@" + m.file.fileName }) { _, mod ->
+                        itemsIndexed(visibleMods, key = { _, m -> m.fileName + "@" + m.file.fileName }) { _, mod ->
                             InstalledModCard(
                                 mod = mod,
                                 onToggle = { enabled ->
@@ -827,4 +912,13 @@ private fun queryDisplayName(activity: Activity, uri: android.net.Uri): String {
         }
     }
     return uri.lastPathSegment ?: "imported.jar"
+}
+
+/** 已安装模组的排序方式 */
+private enum class ModSort(val label: String) {
+    NAME("名称"),
+    SIZE("大小"),
+    MODIFIED("时间");
+
+    fun next(): ModSort = entries[(ordinal + 1) % entries.size]
 }

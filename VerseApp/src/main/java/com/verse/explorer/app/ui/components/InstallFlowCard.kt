@@ -458,26 +458,40 @@ private fun WaveProgressBar(
     Canvas(modifier = modifier.clip(RoundedCornerShape(999.dp))) {
         val w = size.width
         val h = size.height
-        // 进度填充（无灰底，仅波浪虚线本身）
+        // 进度填充（无灰底，仅波浪线本身）
         val filled = (progress.coerceIn(0f, 1f)) * w
-        // 波浪线（两个频率叠加，随时间右移）
         val t = phase.value
         if (filled > 0f) {
-            val points = 40
+            // 采样密度按像素走：原来固定 40 个点、每点单独 drawLine，宽屏上会变成
+            // 一串相隔几十像素的短竖线（看起来像虚线点），完全读不出进度。
+            val step = 2.5f
             val waveH = h * 0.9f
-            for (i in 0 until points) {
-                val x = i * filled / points
+            val path = Path()
+            var x = 0f
+            var first = true
+            while (x <= filled) {
                 // 主波 + 副波
-                val y = h / 2 + sin((x / 6f) + t * 0.12f) * waveH * 0.35f + sin((x / 3f) + t * 0.2f) * waveH * 0.18f
-                val thickness = 1.4.dp.toPx()
-                drawLine(
-                    color = color,
-                    start = androidx.compose.ui.geometry.Offset(x, y),
-                    end = androidx.compose.ui.geometry.Offset(x, y + thickness * 2),
-                    strokeWidth = thickness,
-                    cap = StrokeCap.Round
-                )
+                val y = h / 2 + sin((x / 6f) + t * 0.12f) * waveH * 0.35f +
+                    sin((x / 3f) + t * 0.2f) * waveH * 0.18f
+                if (first) {
+                    path.moveTo(x, y)
+                    first = false
+                } else {
+                    path.lineTo(x, y)
+                }
+                x += step
             }
+            // 收尾补到填充末端，短进度也能看出长度
+            if (!first && filled > 0f) {
+                val y = h / 2 + sin((filled / 6f) + t * 0.12f) * waveH * 0.35f +
+                    sin((filled / 3f) + t * 0.2f) * waveH * 0.18f
+                path.lineTo(filled, y)
+            }
+            drawPath(
+                path = path,
+                color = color,
+                style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+            )
         }
     }
 }

@@ -248,12 +248,15 @@ class InGameControlOverlay(
 
     /**
      * 开关 / 透明度 / 编辑模式变化时同步悬浮球状态。
-     * 控件编辑模式下隐藏，与 ZL2 `isEditingLayout` 时不绘制球一致。
+     *
+     * 编辑模式下**保留**悬浮球：控制面板的「编辑模式」开关本身就在面板里，进编辑后又
+     * 只能靠面板保存/退出，悬浮球一藏就没有任何入口能再唤出面板（悬浮球模式下双指
+     * 下滑也是停用的），等于把人锁死在编辑态。ZL2 隐藏球是因为它有独立的编辑器
+     * Activity，本应用的编辑是就地进行的，入口必须留着。
      */
     fun syncMenuBallVisibility() {
         val ball = ballView ?: return
-        val editing = activity.controlLayout?.getModifiable() == true
-        ball.visibility = if (MenuSetting.showMenuBall && !editing) View.VISIBLE else View.GONE
+        ball.visibility = if (MenuSetting.showMenuBall) View.VISIBLE else View.GONE
         ball.alpha = MenuSetting.menuBallOpacity / 100f
         ball.menuOpened = panelVisible
         ball.post { ball.applySavedPosition() }
@@ -446,7 +449,7 @@ class InGameControlOverlay(
 
         content.addView(rows.switchRow("编辑模式", activity.controlLayout?.getModifiable() == true) { on ->
             activity.controlLayout?.setModifiable(on)
-            // 与 ZL2 isEditingLayout 一致：编辑控件时不绘制菜单悬浮球
+            // 编辑模式下悬浮球保持可见（面板是唯一入口，见 syncMenuBallVisibility 注释）
             syncMenuBallVisibility()
             Toast.makeText(
                 activity,

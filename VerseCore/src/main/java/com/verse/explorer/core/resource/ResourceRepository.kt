@@ -405,7 +405,20 @@ class ResourceRepository(
                     emptySet()
                 }
                 targetVersionIds.forEach { versionId ->
-                    val targetFolder = File(File(versionsDir, versionId), folder)
+                    // 落盘目录必须与启动时的 runDir 语义一致（见 LaunchDirectoryPolicy）：
+                    // 版本隔离 → versions/<id>/mods；共享目录 → <gameDir>/mods。
+                    // 旧实现一律写 versions/<id>/mods，关闭隔离的实例里游戏读的是
+                    // gameDir/mods，于是「下载成功但模组装不上」（用户反馈的模组安装问题）。
+                    val isolated = runCatching {
+                        val s = com.verse.explorer.core.data.VersionSettingsRepository(context)
+                            .getVersionSettings(versionId)
+                        s.usesGlobal || s.isolateGameDir
+                    }.getOrDefault(true)
+                    val targetFolder = if (isolated) {
+                        File(File(versionsDir, versionId), folder)
+                    } else {
+                        File(gameDir, folder)
+                    }
                     targetFolder.mkdirs()
                     val targetFile = File(targetFolder, safeName)
                     if (newModIds.isNotEmpty()) {

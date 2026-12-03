@@ -74,6 +74,22 @@ public class ControlData {
     private float width;         //Dp instead of Px now
     private float height;        //Dp instead of Px now
 
+    /**
+     * 仓库布局（FCL）的百分比尺寸，单位千分比（‰），0 表示未设置。
+     *
+     * FCL 的尺寸是「屏幕边 * size / 1000」，在渲染时按当前屏幕实时计算；旧实现导入时
+     * 就换算成 dp 落盘，导入发生在竖屏启动器里、拿不到游戏画面尺寸，换机/转屏后必然
+     * 错位。这里保留原始千分比，由 {@link #applyPercentSizes()} 在每次加载布局时按
+     * 当前物理尺寸重算，行为与 FCL 一致。
+     */
+    public float percentWidth, percentHeight;
+    /** width 的百分比是否以屏幕高度为基准（FCL percentageWidth.reference == SCREEN_HEIGHT） */
+    public boolean percentWidthRefHeight, percentHeightRefHeight;
+
+    /** 文字样式（FCL 的 style.textSize / style.textColor）；0 表示沿用默认值 */
+    public float textSize;
+    public int textColor;
+
     public ControlData() {
         this("按键");
     }
@@ -162,6 +178,30 @@ public class ControlData {
                 ? null : new ArrayList<>(controlData.bindViewGroups);
         this.pressBindViewGroups = controlData.pressBindViewGroups == null
                 ? null : new ArrayList<>(controlData.pressBindViewGroups);
+        this.percentWidth = controlData.percentWidth;
+        this.percentHeight = controlData.percentHeight;
+        this.percentWidthRefHeight = controlData.percentWidthRefHeight;
+        this.percentHeightRefHeight = controlData.percentHeightRefHeight;
+        this.textSize = controlData.textSize;
+        this.textColor = controlData.textColor;
+    }
+
+    /**
+     * 按当前屏幕物理尺寸把千分比尺寸换算成 dp。
+     * 每次加载布局时调用一次（放在建视图之前），效果等同 FCL 的「渲染时算尺寸」，
+     * 换设备、转屏、改分辨率后重新加载即可自动对齐。
+     */
+    public void applyPercentSizes() {
+        if (percentWidth <= 0f && percentHeight <= 0f) return;
+        int sw = org.lwjgl.glfw.CallbackBridge.physicalWidth;
+        int sh = org.lwjgl.glfw.CallbackBridge.physicalHeight;
+        if (sw <= 0 || sh <= 0) return;
+        if (percentWidth > 0f) {
+            width = Tools.pxToDp((percentWidthRefHeight ? sh : sw) * percentWidth / 1000f);
+        }
+        if (percentHeight > 0f) {
+            height = Tools.pxToDp((percentHeightRefHeight ? sh : sw) * percentHeight / 1000f);
+        }
     }
 
     public static ControlData[] getSpecialButtons() {

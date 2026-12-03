@@ -135,6 +135,9 @@ public class ControlLayout extends FrameLayout implements GrabListener {
 		mLayout = controlLayout;
 		// 兜底：任何来源的布局在渲染前都按 groupId 重建控件组成员
 		mLayout.rebuildControlGroups();
+		// 仓库布局存的是千分比尺寸，这里按当前屏幕重算成 dp——与 FCL「渲染时算尺寸」
+		// 一致，换设备/转屏后重新加载即对齐（旧实现导入时就把尺寸焊死成 dp）
+		applyPercentSizes(mLayout);
 
 		List<CustomControls.ControlGroupData> groups = controlLayout.mControlGroups;
 		if (groups != null) {
@@ -500,8 +503,7 @@ public class ControlLayout extends FrameLayout implements GrabListener {
 	}
 
 	/** 控件组首次显示时按需创建视图（避免启动时就加载全部隐藏组的上千个控件） */
-	private void createGroupViewsIfNeeded(String groupId) {
-		if (mCreatedGroups.contains(groupId)) return;
+	private void createGroupViewsIfNeeded(String groupId) {		if (mCreatedGroups.contains(groupId)) return;
 		CustomControls.ControlGroupData group = mGroupData.get(groupId);
 		if (group == null) return;
 		createGroupJoystickViews(group);
@@ -577,6 +579,34 @@ public class ControlLayout extends FrameLayout implements GrabListener {
 			mGroupViews.put(data.groupId, views);
 		}
 		views.add(view);
+	}
+
+	/**
+	 * 按当前屏幕把仓库布局的千分比尺寸换算成 dp（在创建视图前调用）。
+	 * 同时覆盖抽屉子按钮，避免抽屉里还是导入时的旧尺寸。
+	 */
+	private void applyPercentSizes(CustomControls layout) {
+		if (layout == null) return;
+		if (layout.mControlDataList != null) {
+			for (ControlData data : layout.mControlDataList) {
+				if (data != null) data.applyPercentSizes();
+			}
+		}
+		if (layout.mJoystickDataList != null) {
+			for (ControlJoystickData data : layout.mJoystickDataList) {
+				if (data != null) data.applyPercentSizes();
+			}
+		}
+		if (layout.mDrawerDataList != null) {
+			for (ControlDrawerData drawer : layout.mDrawerDataList) {
+				if (drawer == null || drawer.properties == null) continue;
+				drawer.properties.applyPercentSizes();
+				if (drawer.buttonProperties == null) continue;
+				for (ControlData sub : drawer.buttonProperties) {
+					if (sub != null) sub.applyPercentSizes();
+				}
+			}
+		}
 	}
 
 	//CONTROL BUTTON
@@ -899,6 +929,20 @@ public class ControlLayout extends FrameLayout implements GrabListener {
 	}
 
 	/**
+	 * 合成事件流对应的真实指针 id（-1 = 原生事件流）。
+	 *
+	 * GameActivity 在「首根手指落在空白区」的手势里会逐指针合成单指事件，
+	 * MotionEvent.obtain 造出来的事件指针 id 恒为 0：摇杆按 0 记录自己的手指，
+	 * 另一根手指点别的按键时合成流的抬起又带着 id 0 打进来，摇杆就被误判成
+	 * 「我的手指抬了」而断开。真实 id 从这里透传，两处都用它，身份才不丢。
+	 */
+	private int mSyntheticPointerId = -1;
+
+	public void setSyntheticPointerId(int pointerId) { mSyntheticPointerId = pointerId; }
+
+	public int getSyntheticPointerId() { return mSyntheticPointerId; }
+
+	/**
 	 * 参考 ZL2 的 PointerEventBus / ObservableJoystickData.activePointer：
 	 * 指针抬起必须通知摇杆释放方向键，且不能依赖「抬起坐标仍命中摇杆」。
 	 * 游戏内触摸是手动分发的（GameActivity 会合成单指事件），UP 时手指常已滑出
@@ -908,12 +952,13 @@ public class ControlLayout extends FrameLayout implements GrabListener {
 	@Override
 	public boolean dispatchTouchEvent(MotionEvent ev) {
 		boolean handled = super.dispatchTouchEvent(ev);
+		int synthetic = mSyntheticPointerId;
 		switch (ev.getActionMasked()) {
 			case MotionEvent.ACTION_UP:
-				releaseJoystickKeys(ev.getPointerId(0));
+				releaseJoystickKeys(synthetic >= 0 ? synthetic : ev.getPointerId(0));
 				break;
 			case MotionEvent.ACTION_POINTER_UP:
-				releaseJoystickKeys(ev.getPointerId(ev.getActionIndex()));
+				releaseJoystickKeys(synthetic >= 0 ? synthetic : ev.getPointerId(ev.getActionIndex()));
 				break;
 			case MotionEvent.ACTION_CANCEL:
 				releaseJoystickKeys(-1);

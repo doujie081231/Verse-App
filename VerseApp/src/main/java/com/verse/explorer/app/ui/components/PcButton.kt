@@ -136,6 +136,11 @@ fun PcButton(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .then(bgModifier)
+            // OUTLINE / SECONDARY 的 1dp 描边：之前只算出来没画，
+            // 空状态的「退出」「请先勾选同意」看起来像一行裸文字
+            .then(
+                borderStroke?.let { Modifier.border(it, RoundedCornerShape(8.dp)) } ?: Modifier
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -144,7 +149,9 @@ fun PcButton(
             )
             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // 传了 fillMaxWidth 的按钮（协议页、空状态页等）内容要居中；
+        // 默认的 spacedBy 是起始对齐，会让文字贴着左边缘，看起来像标签而不是按钮
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
     ) {
         val displayIcon = icon ?: if (isLaunch) Icons.Default.PlayArrow else null
         if (displayIcon != null) {

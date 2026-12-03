@@ -742,8 +742,15 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
             val synthetic = MotionEvent.obtain(
                 ev.downTime, ev.eventTime, action, ev.getX(i), ev.getY(i), ev.getMetaState()
             )
-            runCatching { layout.dispatchTouchEvent(synthetic) }
-            synthetic.recycle()
+            // MotionEvent.obtain 造的单指事件指针 id 恒为 0，摇杆会把别的按键的合成流
+            // 当成自己那根手指而断开。真实 id 透传给 ControlLayout，摇杆据此认指针。
+            layout.setSyntheticPointerId(id)
+            try {
+                runCatching { layout.dispatchTouchEvent(synthetic) }
+            } finally {
+                layout.setSyntheticPointerId(-1)
+                synthetic.recycle()
+            }
         }
     }
 

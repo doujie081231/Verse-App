@@ -102,7 +102,13 @@ class VersionsViewModel(application: Application) : AndroidViewModel(application
                 _remoteVersions.value = manifest.versions
 
                 val categorized = manifest.versions.map {
-                    if (isAprilFoolsId(it.id)) it.copy(type = VersionType.SPECIAL) else it
+                    // 只在 Mojang 官方清单本身不是 release 时才改判：26.1.1 这种
+                    // 恰好是 4 月 1 日发布的正式版被硬编码名单误塞进了愚人节栏
+                    if (it.type != VersionType.RELEASE && isAprilFoolsId(it.id)) {
+                        it.copy(type = VersionType.SPECIAL)
+                    } else {
+                        it
+                    }
                 }
                 _releaseVersions.value = categorized.filter {
                     it.type == VersionType.RELEASE
@@ -129,7 +135,8 @@ class VersionsViewModel(application: Application) : AndroidViewModel(application
 
     private fun isAprilFoolsId(id: String): Boolean {
         return when (id) {
-            "26.1.1", "26w14a", "25w14craftmine", "24w14potato",
+            // 注意：26.1.1 是 2026-04-01 发布的正式版，不在此列（曾被误判成愚人节版）
+            "26w14a", "25w14craftmine", "24w14potato",
             "23w13a_or_b", "22w13oneblockatatime", "20w14infinite",
             "3D Shareware v1.34", "15w14a", "1.RV-Pre1" -> true
             else -> false

@@ -512,6 +512,21 @@ fun ModDetailScreen(
         startModpackInstall(ver, name)
     }
 
+    /**
+     * 版本对应的资源目录，与启动时的 runDir 语义一致（LaunchDirectoryPolicy）：
+     * 版本隔离 → versions/&lt;id&gt;/&lt;folder&gt;；共享目录 → gameDir/&lt;folder&gt;。
+     * 旧实现只看 versions/&lt;id&gt;，关闭隔离的实例会把「已安装」判成没装。
+     */
+    fun resourceDirOf(versionsDir: File, versionId: String, folder: String): File {
+        val gameDir = GameConfig.getGameDir(context)
+        val isolated = runCatching {
+            val s = com.verse.explorer.core.data.VersionSettingsRepository(context)
+                .getVersionSettings(versionId)
+            s.usesGlobal || s.isolateGameDir
+        }.getOrDefault(true)
+        return if (isolated) File(File(versionsDir, versionId), folder) else File(gameDir, folder)
+    }
+
     /** 判断目标版本的 folder 目录下是否已有同名（且同 SHA1，若已知）文件 */
     fun isFileInstalledInTargets(
         versionsDir: File,
@@ -520,7 +535,7 @@ fun ModDetailScreen(
         fileName: String,
         sha1: String
     ): Boolean = targetVersions.any { tv ->
-        val f = File(File(versionsDir, tv.id), "$folder/$fileName")
+        val f = File(resourceDirOf(versionsDir, tv.id, folder), fileName)
         if (!f.isFile || f.length() == 0L) false
         else if (sha1.isBlank()) true
         else runCatching { FileUtils.calculateSha1(f).equals(sha1, ignoreCase = true) }.getOrDefault(false)
@@ -537,7 +552,7 @@ fun ModDetailScreen(
         targetVersions.forEach { tv ->
             out.addAll(
                 com.verse.explorer.core.resource.ModJarInspector.installedModIds(
-                    File(File(versionsDir, tv.id), "mods")
+                    resourceDirOf(versionsDir, tv.id, "mods")
                 )
             )
         }

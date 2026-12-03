@@ -36,6 +36,8 @@ public class ControlJoystick extends JoystickView implements ControlInterface {
     private final int[] mDirectionBackward = new int[]{LwjglGlfwKeycode.GLFW_KEY_S};
     private final int[] mDirectionLeft = new int[]{LwjglGlfwKeycode.GLFW_KEY_A};
     private ControlJoystickData mControlData;
+    /** 父布局：合成事件流下真实指针 id 由它透传，见 ControlLayout#getSyntheticPointerId */
+    private ControlLayout mControlLayout;
     private int mLastDirectionInt = GamepadJoystick.DIRECTION_NONE;
     private int mCurrentDirectionInt = GamepadJoystick.DIRECTION_NONE;
     /** 对应 ZL2 ObservableJoystickData.activePointer：只认自己那一根手指 */
@@ -74,6 +76,7 @@ public class ControlJoystick extends JoystickView implements ControlInterface {
 
     private void init(ControlJoystickData data, ControlLayout layout) {
         mControlData = data;
+        mControlLayout = layout;
         setProperties(preProcessProperties(data, layout));
         setDeadzone(35);
         setFixedCenter(data.absolute);
@@ -110,11 +113,17 @@ public class ControlJoystick extends JoystickView implements ControlInterface {
     public boolean dispatchTouchEvent(MotionEvent ev) {
         int action = ev.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            if (mActivePointerId == -1) mActivePointerId = ev.getPointerId(ev.getActionIndex());
+            if (mActivePointerId == -1) {
+                // 合成事件流（GameActivity 逐指针构造的单指事件）指针 id 恒为 0，
+                // 用 0 记录会让别的按键的合成流被认成自己那根手指，这里取父布局透传的真实 id
+                int synthetic = mControlLayout != null ? mControlLayout.getSyntheticPointerId() : -1;
+                mActivePointerId = synthetic >= 0 ? synthetic : ev.getPointerId(ev.getActionIndex());
+            }
         }
         boolean handled = super.dispatchTouchEvent(ev);
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
-            releaseKeys(ev.getPointerId(ev.getActionIndex()));
+            int synthetic = mControlLayout != null ? mControlLayout.getSyntheticPointerId() : -1;
+            releaseKeys(synthetic >= 0 ? synthetic : ev.getPointerId(ev.getActionIndex()));
         } else if (action == MotionEvent.ACTION_CANCEL) {
             releaseKeys(-1);
         }

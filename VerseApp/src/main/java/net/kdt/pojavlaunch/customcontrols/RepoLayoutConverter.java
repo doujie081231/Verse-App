@@ -47,7 +47,13 @@ public final class RepoLayoutConverter {
 
         int screenW = CallbackBridge.physicalWidth > 0 ? CallbackBridge.physicalWidth : 2400;
         int screenH = CallbackBridge.physicalHeight > 0 ? CallbackBridge.physicalHeight : 1080;
-        float density = Tools.dpToPx(1f);
+
+        // 样式表：FCL 把颜色/圆角/字号放在顶层 buttonStyles / directionStyles，
+        // 按钮只存样式名。旧实现忽略样式，导入后所有按键都是同一块半透明方块，
+        // 叠在一起就像「重影」——这里按名字还原。
+        java.util.HashMap<String, JsonObject> buttonStyles = parseStyles(root.get("buttonStyles"), false);
+        java.util.HashMap<String, JsonObject> directionStyles = parseStyles(root.get("directionStyles"), true);
+        java.util.HashSet<String> seenIds = new java.util.HashSet<>();
 
         JsonArray groups = asArray(root.get("viewGroups"));
         if (groups != null) {
@@ -74,7 +80,11 @@ public final class RepoLayoutConverter {
                     for (JsonElement be : buttons) {
                         JsonObject b = asObj(be);
                         if (b == null) continue;
-                        ControlData d = convertButton(b, screenW, screenH, density);
+                        // FCL 反序列化时按 id 去重（历史版本可能写出重复条目），
+                        // 重复条目会渲染成两个完全重合的按钮，正是「重影」的另一来源
+                        String id = asString(b.get("id"), "");
+                        if (!id.isEmpty() && !seenIds.add(id)) continue;
+                        ControlData d = convertButton(b, buttonStyles, screenW, screenH);
                         if (d != null) {
                             d.groupId = groupId;
                             groupData.buttons.add(d);
@@ -87,7 +97,9 @@ public final class RepoLayoutConverter {
                     for (JsonElement de : directions) {
                         JsonObject dir = asObj(de);
                         if (dir == null) continue;
-                        ControlJoystickData j = convertDirection(dir, screenW, screenH, density);
+                        String id = asString(dir.get("id"), "");
+                        if (!id.isEmpty() && !seenIds.add(id)) continue;
+                        ControlJoystickData j = convertDirection(dir, directionStyles, screenW, screenH);
                         if (j != null) {
                             j.groupId = groupId;
                             groupData.joysticks.add(j);
@@ -120,14 +132,16 @@ public final class RepoLayoutConverter {
 
     // ===== 按钮 =====
 
-    private static ControlData convertButton(JsonObject button, int screenW, int screenH, float density) {
+    private static ControlData convertButton(JsonObject button, Map<String, JsonObject> styles,
+                                             int screenW, int screenH) {
         JsonObject base = asObj(button.get("baseInfo"));
         if (base == null) return null;
 
         ControlData d = new ControlData();
         d.name = asString(button.get("text"), "");
-        applyGeometry(d, base, screenW, screenH, density);
+        applyGeometry(d, base, screenW, screenH);
         applyVisibility(d, asString(base.get("visibilityType"), "ALWAYS"));
+        applyStyle(d, styles.get(asString(button.get("style"), "")), screenW, screenH);
 
         JsonObject event = asObj(button.get("event"));
         if (event != null) {
@@ -168,24 +182,101 @@ public final class RepoLayoutConverter {
 
     // ===== 方向控件（映射为摇杆；方向键码由摇杆内置 WASD 行为提供） =====
 
-    private static ControlJoystickData convertDirection(JsonObject direction, int screenW, int screenH, float density) {
+    private static ControlJoystickData convertDirection(JsonObject direction, Map<String, JsonObject> styles,
+                                                         int screenW, int screenH) {
         JsonObject base = asObj(direction.get("baseInfo"));
         if (base == null) return null;
 
         ControlJoystickData j = new ControlJoystickData();
-        applyGeometry(j, base, screenW, screenH, density);
+        applyGeometry(j, base, screenW, screenH);
         applyVisibility(j, asString(base.get("visibilityType"), "ALWAYS"));
+        applyStyle(j, styles.get(asString(direction.get("style"), "")), screenW, screenH);
         return j;
+    }
+
+    /**
+     * 解析 FCL 顶层样式表。directionStyles 的元素是 {name, styleType, buttonStyle|rockerStyle}，
+     * 方向键外观取 buttonStyle（摇杆盘用 rockerStyle，落在 ControlJoystick 的绘制里，
+     * 这里只还原按钮部分的颜色，避免样式丢失后变成一块死色）。
+     */
+    private static java.util.HashMap<String, JsonObject> parseStyles(JsonElement element, boolean direction) {
+        java.util.HashMap<String, JsonObject> map = new java.util.HashMap<>();
+        JsonArray array = asArray(element);
+        if (array == null) return map;
+        for (JsonElement e : array) {
+            JsonObject style = asObj(e);
+            if (style == null) continue;
+            String name = asString(style.get("name"), "");
+            if (name.isEmpty()) continue;
+            if (direction) {
+                JsonObject buttonStyle = asObj(style.get("buttonStyle"));
+                if (buttonStyle != null) map.put(name, buttonStyle);
+            } else {
+                map.put(name, style);
+            }
+        }
+        return map;
+    }
+
+    /**
+     * 把 FCL 样式写进本应用的控件字段。FCL 的单位约定：
+     * strokeWidth / cornerRadius 存的是「十分之一 dp」，textSize 是 sp，颜色是 ARGB。
+     */
+    private static void applyStyle(ControlData d, JsonObject style, int screenW, int screenH) {
+        if (style == null) return;
+        int fill = optColor(style.get("fillColor"), 0);
+        // FCL 默认填充是全透明（0），这种布局靠描边成形；保持透明，不要补默认底色
+        d.bgColor = fill;
+        int stroke = optColor(style.get("strokeColor"), 0xFF444444);
+        d.strokeColor = stroke;
+        d.strokeWidth = optInt(style.get("strokeWidth"), 10) / 10f;
+        // FCL 圆角是 dp 值（value/10），本应用是「最短边一半的百分比」
+        float radiusDp = optInt(style.get("cornerRadius"), 100) / 10f;
+        float minDp = Math.min(d.getWidth(), d.getHeight()) / Tools.dpToPx(1f);
+        d.cornerRadius = minDp > 0f ? Math.min(100f, radiusDp / (minDp / 2f) * 100f) : 50f;
+        d.textSize = optInt(style.get("textSize"), 12);
+        d.textColor = optColor(style.get("textColor"), 0xFFFFFFFF);
+    }
+
+    /** 颜色字段可能是 int 或字符串（#AARRGGBB），都兜住 */
+    private static int optColor(JsonElement e, int fallback) {
+        try {
+            if (e == null || !e.isJsonPrimitive()) return fallback;
+            if (e.getAsJsonPrimitive().isNumber()) return e.getAsInt();
+            String s = e.getAsString().trim();
+            if (s.startsWith("#")) {
+                long v = Long.parseLong(s.substring(1), 16);
+                if (s.length() == 7) v |= 0xFF000000L;
+                return (int) v;
+            }
+            return (int) Long.parseLong(s);
+        } catch (Exception ex) {
+            return fallback;
+        }
     }
 
     // ===== 几何与通用字段 =====
 
-    /** 千分比位置直接映射到 ${right}/${bottom} 表达式；尺寸按参考边换算为 dp */
-    private static void applyGeometry(ControlData d, JsonObject base, int screenW, int screenH, float density) {
-        float widthPx = sizePx(base, true, screenW, screenH, density);
-        float heightPx = sizePx(base, false, screenW, screenH, density);
+    /** 千分比位置直接映射到 ${right}/${bottom} 表达式；尺寸同时保留千分比，加载时按屏幕重算 */
+    private static void applyGeometry(ControlData d, JsonObject base, int screenW, int screenH) {
+        // dp 兜底：解析不到物理尺寸时（启动器里导入）也能显示成一个合理大小
+        float widthPx = sizePx(base, true, screenW, screenH);
+        float heightPx = sizePx(base, false, screenW, screenH);
         d.setWidth(widthPx);
         d.setHeight(heightPx);
+
+        if (!"ABSOLUTE".equals(asString(base.get("sizeType"), "PERCENTAGE"))) {
+            JsonObject pw = asObj(base.get("percentageWidth"));
+            JsonObject ph = asObj(base.get("percentageHeight"));
+            if (pw != null) {
+                d.percentWidth = clamp(optInt(pw.get("size"), 50), 1, 3000);
+                d.percentWidthRefHeight = "SCREEN_HEIGHT".equals(asString(pw.get("reference"), "SCREEN_WIDTH"));
+            }
+            if (ph != null) {
+                d.percentHeight = clamp(optInt(ph.get("size"), 50), 1, 3000);
+                d.percentHeightRefHeight = "SCREEN_HEIGHT".equals(asString(ph.get("reference"), "SCREEN_WIDTH"));
+            }
+        }
 
         float xRatio = clamp(optInt(base.get("xPosition"), 0), 0, 1000) / 1000f;
         float yRatio = clamp(optInt(base.get("yPosition"), 0), 0, 1000) / 1000f;
@@ -193,11 +284,11 @@ public final class RepoLayoutConverter {
         d.dynamicY = "(" + trimRatio(yRatio) + ") * ${bottom}";
     }
 
-    /** 百分比尺寸 = 参考边 * size/1000；ABSOLUTE 尺寸为 dp 直取 */
-    private static float sizePx(JsonObject base, boolean isWidth, int screenW, int screenH, float density) {
+    /** 百分比尺寸 = 参考边 * size/1000；ABSOLUTE 尺寸为 dp 直取（转成 px 交给 setWidth 换算） */
+    private static float sizePx(JsonObject base, boolean isWidth, int screenW, int screenH) {
         if ("ABSOLUTE".equals(asString(base.get("sizeType"), "PERCENTAGE"))) {
             float dp = optInt(base.get(isWidth ? "absoluteWidth" : "absoluteHeight"), 50);
-            return clamp((int) dp, 10, 500) * density;
+            return clamp((int) dp, 10, 500) * Tools.dpToPx(1f);
         }
         JsonObject perc = asObj(base.get(isWidth ? "percentageWidth" : "percentageHeight"));
         int size = perc == null ? 300 : clamp(optInt(perc.get("size"), 300), 10, 3000);
@@ -207,13 +298,16 @@ public final class RepoLayoutConverter {
     }
 
     private static void applyVisibility(ControlData d, String visibilityType) {
-        // ALWAYS 常显；IN_GAME 仅 grabbing（游戏内）显示；IN_MENU 仅菜单态显示
+        // FCL 的枚举值是 ALWAYS / IN_GAME / MENU（不是 IN_MENU）。
+        // 旧实现只认 IN_MENU，于是「仅菜单内」的按键被当成常显，进游戏后
+        // 与游戏内按键叠在一起——这是「错乱重叠」最直接的一条来源。
         switch (visibilityType) {
             case "IN_GAME":
                 d.displayInGame = true;
                 d.displayInMenu = false;
                 break;
             case "IN_MENU":
+            case "MENU":
                 d.displayInGame = false;
                 d.displayInMenu = true;
                 break;

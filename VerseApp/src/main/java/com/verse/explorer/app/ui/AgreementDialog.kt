@@ -84,6 +84,9 @@ fun AgreementGate(onAgreed: () -> Unit = {}) {
         onDismissRequest = { /* 协议未同意不允许关闭 */ },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            // 让 Dialog 窗口铺到导航栏/手势条下面；否则底部会露出主界面（黑色），
+            // 而内容本身有 systemBarsPadding 保护，不会被遮住
+            decorFitsSystemWindows = false,
             dismissOnBackPress = false,
             dismissOnClickOutside = false
         )
@@ -117,33 +120,35 @@ fun AgreementGate(onAgreed: () -> Unit = {}) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = viewportHeight)
-                                .padding(top = 20.dp, bottom = 16.dp),
+                                .padding(top = 8.dp, bottom = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
                             // 大字标题：首屏最重要的信息
                             Text(
                                 text = "欢迎首次使用",
-                                fontSize = 22.sp,
+                                fontSize = 20.sp,
                                 color = VerseColors.PcTextSecondary,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(4.dp))
                             Text(
                                 text = "Verse App",
-                                fontSize = 40.sp,
+                                // 横屏手机可视高度只有约 390dp，40sp 的标题会把第二张协议卡
+                                // 挤出视口；缩到 32sp 后标题、两张卡、勾选、按钮能同屏
+                                fontSize = 32.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = VerseColors.PcAccent,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(Modifier.height(18.dp))
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 text = "在使用之前，请你先同意两部分协议",
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 color = VerseColors.PcTextPrimary,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(Modifier.height(18.dp))
+                            Spacer(Modifier.height(8.dp))
 
                             // 两份协议：点击查看全文
                             AGREEMENT_DOCS.forEach { doc ->
@@ -153,7 +158,7 @@ fun AgreementGate(onAgreed: () -> Unit = {}) {
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(VerseColors.PcBgCard)
                                         .clickable { openedDoc = doc }
-                                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
@@ -178,34 +183,42 @@ fun AgreementGate(onAgreed: () -> Unit = {}) {
                                 Spacer(Modifier.height(8.dp))
                             }
 
+                            // 卸载提示挪进正文末尾：它原本占着底部固定区，
+                            // 把这 40dp 还给正文后第二张协议卡才不会被裁成一条
                             Spacer(Modifier.height(10.dp))
-
-                            // 勾选同意
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { checked = !checked }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = { checked = it },
-                                    colors = CheckboxDefaults.colors(checkedColor = VerseColors.PcAccent)
-                                )
-                                Text(
-                                    text = "我已阅读并同意上述两部分协议",
-                                    fontSize = 12.sp,
-                                    color = VerseColors.PcTextSecondary
-                                )
-                            }
+                            Text(
+                                text = "若你不同意上述协议，请卸载本应用",
+                                fontSize = 10.sp,
+                                color = VerseColors.PcTextMuted,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
                 }
 
-                // ---------- 底部：按钮固定，永远在屏幕内 ----------
-                Spacer(Modifier.height(10.dp))
+                // ---------- 底部：勾选 + 按钮固定，永远在屏幕内 ----------
+                // 勾选框原先放在可滚动正文里，横屏手机（可视高度约 390dp）上正文一超高
+                // 就滚到屏幕外，用户只看到一句「请先勾选同意」却找不到勾选框。固定到底部。
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { checked = !checked }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { checked = it },
+                        colors = CheckboxDefaults.colors(checkedColor = VerseColors.PcAccent)
+                    )
+                    Text(
+                        text = "我已阅读并同意上述两部分协议",
+                        fontSize = 12.sp,
+                        color = VerseColors.PcTextSecondary
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
                 PcButton(
                     text = if (checked) "同意并继续" else "请先勾选同意",
                     onClick = {
@@ -218,14 +231,7 @@ fun AgreementGate(onAgreed: () -> Unit = {}) {
                     variant = if (checked) PcButtonVariant.PRIMARY else PcButtonVariant.OUTLINE,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "若你不同意上述协议，请卸载本应用",
-                    fontSize = 10.sp,
-                    color = VerseColors.PcTextMuted,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
@@ -246,7 +252,10 @@ private fun AgreementDocumentDialog(doc: AgreementDoc, onClose: () -> Unit) {
     }
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Column(
             modifier = Modifier

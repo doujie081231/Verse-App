@@ -86,6 +86,9 @@ public class ControlButton extends TextView implements ControlInterface {
         }
 
         setText(properties.name);
+        // 仓库布局（FCL）的字号/字色：0 表示布局没带样式，沿用默认 14sp / 白色
+        if (properties.textSize > 0f) setTextSize(properties.textSize);
+        if (properties.textColor != 0) setTextColor(properties.textColor);
     }
 
     /** 控件边缘描边画笔（「显示控件边缘」开关） */

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -66,6 +67,9 @@ class FileManagerActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .background(VerseColors.PcBgPrimary)
+                            // 底部状态栏（0 个文件夹 · N 个文件）贴着系统手势条，
+                            // 手势条上方留出导航栏高度，避免文字被手势条压住
+                            .windowInsetsPadding(WindowInsets.navigationBars)
                             .then(
                                 if (DisplayNotch.ignoreNotch) Modifier
                                 else Modifier.windowInsetsPadding(WindowInsets.displayCutout)

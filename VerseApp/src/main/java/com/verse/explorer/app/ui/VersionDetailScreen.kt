@@ -424,23 +424,33 @@ fun VersionDetailScreen(
     val versionInstallMinimized = minimizedKeys.any { it.startsWith("version-install:") }
     if (installState.isInstalling && installState.versionId == versionId && !versionInstallMinimized) {
         Dialog(onDismissRequest = {}) {
-            InstallFlowCard(
-                state = installState,
-                onCancel = {
-                    viewModel.cancelInstall()
-                    viewModel.resetInstallState()
-                },
-                onRetry = {
-                    viewModel.cancelInstall()
-                    viewModel.resetInstallState()
-                    beginInstall(confirmedInstallName ?: versionId)
-                },
-                onMinimize = {
-                    com.verse.explorer.app.download.DownloadCenter.minimize(
-                        "version-install:${installState.installName.ifBlank { installState.versionId }}"
-                    )
-                }
-            )
+            // 外层先吃满窗口高度再居中：卡片自身 heightIn(max = 480.dp) 在横屏手机
+            // （可视高度约 393dp）上会超过屏幕，顶部圆角被切掉。包一层 fillMaxSize 后
+            // 父约束把上限压回可视高度。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                InstallFlowCard(
+                    state = installState,
+                    onCancel = {
+                        viewModel.cancelInstall()
+                        viewModel.resetInstallState()
+                    },
+                    onRetry = {
+                        viewModel.cancelInstall()
+                        viewModel.resetInstallState()
+                        beginInstall(confirmedInstallName ?: versionId)
+                    },
+                    onMinimize = {
+                        com.verse.explorer.app.download.DownloadCenter.minimize(
+                            "version-install:${installState.installName.ifBlank { installState.versionId }}"
+                        )
+                    }
+                )
+            }
         }
     }
 
