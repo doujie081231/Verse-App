@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -995,7 +996,16 @@ private fun FmRow(
                     .border(1.dp, if (checked) VerseColors.PcAccent else VerseColors.PcBorder, RoundedCornerShape(4.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                if (checked) Text("✓", fontSize = 10.sp, color = VerseColors.PcAccentText)
+                if (checked) {
+                    // 用矢量勾代替字符「✓」：中文字体里该字形基线偏下、视觉重心落在右下角，
+                    // 直接塞进小方框会明显不居中
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(11.dp),
+                        tint = VerseColors.PcAccentText
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
         }
