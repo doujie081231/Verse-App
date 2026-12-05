@@ -149,10 +149,16 @@ data class ModrinthProject(
     val gallery: List<ModrinthGallery>? = null
 )
 
-/** Modrinth 画廊项（project.gallery：url + title） */
+/**
+ * Modrinth 画廊项（project.gallery：url + title）。
+ *
+ * 两个字段都必须可空：Gson 走反射赋值，绕过 Kotlin 的默认值与非空校验。
+ * 只要某个项目在 gallery 里留了 title: null，非空声明就会在映射时抛
+ * "Parameter specified as non-null is null"，整个资源画廊页加载失败（1.6.6 反馈）。
+ */
 data class ModrinthGallery(
-    val url: String = "",
-    val title: String = ""
+    val url: String? = null,
+    val title: String? = null
 )
 
 data class ModrinthLicense(

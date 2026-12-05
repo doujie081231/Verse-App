@@ -850,17 +850,45 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val soft = (event.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD) ==
             android.view.KeyEvent.FLAG_SOFT_KEYBOARD
-        if (!soft && event.keyCode != android.view.KeyEvent.KEYCODE_BACK && touchCharInput?.isEnabled != true) {
-            // 手柄 ABXY/十字键/Start：直通关闭时按 ZL2 默认键位映射成键鼠
-            if (!org.lwjgl.glfw.CallbackBridge.sGamepadDirectInput &&
-                gamepadButtons.isGamepadSource(event) &&
-                gamepadButtons.handleKey(event, inGame = inputHandler.isGrabbing())
-            ) {
-                return true
+        // 软键盘事件交回视图/输入法，不进游戏
+        if (soft) return super.dispatchKeyEvent(event)
+
+        // 手柄 ABXY/十字键/Start：直通关闭时按 ZL2 默认键位映射成键鼠
+        if (!org.lwjgl.glfw.CallbackBridge.sGamepadDirectInput &&
+            gamepadButtons.isGamepadSource(event) &&
+            gamepadButtons.handleKey(event, inGame = inputHandler.isGrabbing())
+        ) {
+            return true
+        }
+
+        // 物理键盘：不再用 touchCharInput.isEnabled 做整体拦截。之前一旦游戏内输入框
+        // 处于开启状态，所有物理键（含 ESC）都被丢给视图层，游戏收不到 → 用户反馈
+        // 「键鼠 ESC 按了没反应，只能用虚拟按键」。FCL 也是无条件下发给游戏。
+        if (inputHandler.handleHardwareKeyEvent(event)) return true
+
+        // 返回键（含部分 ROM 把键盘 ESC 映射成 BACK 的情况）：在 Activity 层直接给游戏
+        // 发一对 ESC 呼出暂停菜单。不能只写在 onKeyDown —— 可聚焦的 Compose 浮层、
+        // 输入框以及 Android 13+ 的预测性返回都可能先把 BACK 消费掉，onKeyDown 收不到。
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+            !isMouseBackEvent(event) &&
+            touchCharInput?.isEnabled != true
+        ) {
+            if (event.action == android.view.KeyEvent.ACTION_UP && event.repeatCount == 0) {
+                inputHandler.onKeyDown(android.view.KeyEvent.KEYCODE_ESCAPE, null)
+                inputHandler.onKeyUp(android.view.KeyEvent.KEYCODE_ESCAPE, null)
             }
-            if (inputHandler.handleHardwareKeyEvent(event)) return true
+            return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** 部分 ROM 把鼠标右键转成 BACK：这类事件要按鼠标右键走，不能当返回键发 ESC */
+    private fun isMouseBackEvent(event: android.view.KeyEvent): Boolean {
+        if (event.device == null) return false
+        val src = event.source
+        return (src and android.view.InputDevice.SOURCE_MOUSE_RELATIVE) ==
+            android.view.InputDevice.SOURCE_MOUSE_RELATIVE ||
+            (src and android.view.InputDevice.SOURCE_MOUSE) == android.view.InputDevice.SOURCE_MOUSE
     }
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {

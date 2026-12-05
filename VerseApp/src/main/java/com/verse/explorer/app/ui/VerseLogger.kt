@@ -25,6 +25,11 @@ object VerseLogger {
     private var mirrorFile: File? = null
     private val dateFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
+    /** 单线程写日志：主线程投递、保持行序；守护线程不阻塞进程退出 */
+    private val fileWriter = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "VerseLogFile").apply { isDaemon = true }
+    }
+
     // UI 状态批量刷新：刷日志高峰期（游戏启动）每行一次列表拷贝 + 全收集者重组会把
     // 主线程拖死，改为 250ms 防抖合并，积压超过 200 条立即刷新
     private val pendingEntries = ArrayList<LogEntry>()
@@ -100,14 +105,15 @@ object VerseLogger {
         val timestamp = dateFormat.format(Date())
         val line = "[$timestamp] [$tag/$level] $message"
         Log.d("VerseX", line)
-        try {
-            logWriter?.println(line)
-            logWriter?.flush()
-        } catch (_: Exception) {}
-        try {
-            mirrorWriter?.println(line)
-            mirrorWriter?.flush()
-        } catch (_: Exception) {}
+        // 主线程上的日志改为异步落盘：每次按键都会打一行 KeyIn 日志，原来的
+        // println + flush 是同步磁盘写，主线程（dispatchKeyEvent）上每键两次 flush
+        // 会把输入拖出明显延迟 —— 反馈里的「键鼠卡手」。非主线程仍同步写，保留
+        // 崩溃现场的最后几行日志。
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCatching { fileWriter.execute { writeLineToFiles(line) } }
+        } else {
+            writeLineToFiles(line)
+        }
 
         val flushNow = synchronized(pendingEntries) {
             pendingEntries.add(LogEntry(timestamp, level, tag, message))
@@ -119,6 +125,17 @@ object VerseLogger {
             flushScheduled = true
             mainHandler.postDelayed({ flushLogState() }, 250)
         }
+    }
+
+    private fun writeLineToFiles(line: String) {
+        try {
+            logWriter?.println(line)
+            logWriter?.flush()
+        } catch (_: Exception) {}
+        try {
+            mirrorWriter?.println(line)
+            mirrorWriter?.flush()
+        } catch (_: Exception) {}
     }
 
     private fun flushLogState() {
@@ -136,12 +153,16 @@ object VerseLogger {
     fun clear() {
         synchronized(pendingEntries) { pendingEntries.clear() }
         _logState.value = LogState(entries = emptyList(), logPath = _logState.value.logPath)
-        try {
-            logFile?.writeText("")
-        } catch (_: Exception) {}
+        // 清空也排进写日志队列，避免与尚未落盘的行交错
+        runCatching { fileWriter.execute { runCatching { logFile?.writeText("") } } }
     }
 
     fun close() {
+        // 先把异步队列里积压的行写完，再关流，避免末尾日志被吞
+        runCatching {
+            fileWriter.shutdown()
+            fileWriter.awaitTermination(800, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
         try {
             logWriter?.flush()
             logWriter?.close()

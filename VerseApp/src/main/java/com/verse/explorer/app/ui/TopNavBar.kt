@@ -50,12 +50,10 @@ internal fun TopNavBar(
 ) {
     val density = LocalDensity.current
     var barSize by remember { mutableStateOf(IntSize.Zero) }
-    // 收起态：只留当前页面对应的那一个入口。点一次切换页面即收起，
-    // 再点这个入口就展开回整条 —— 入口变多后不必常年占掉半屏宽度。
-    var collapsed by remember { mutableStateOf(false) }
-    val activeItem = items.firstOrNull { it.screen != null && it.screen.route == currentRoute }
-    // active 为空（当前在版本设置这类子页面）时保持展开，否则会剩一条空白导航
-    val visibleItems = if (collapsed && activeItem != null) listOf(activeItem) else items
+    // 导航常驻全部入口。早期版本「点当前页签收起整条 / 切页自动收起」在实测里
+    // 反复把导航变回一个胶囊：用户在账户页想切主页，点到的却是带文字的「账户」，
+    // 只看到导航一次次收起又展开，页面始终不动（1.6.6 反馈「登上去后切不了界面」）。
+    // 七个入口在横屏手机上约占 236dp，页面标题行本就按这个宽度让位，不需要折叠。
 
     Row(
         modifier = modifier
@@ -72,7 +70,7 @@ internal fun TopNavBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        visibleItems.forEach { item ->
+        items.forEach { item ->
             val screen = item.screen
             val active = screen != null && screen.route == currentRoute
             NavPillItem(
@@ -81,16 +79,9 @@ internal fun TopNavBar(
                 active = active,
                 showLabel = active,
                 onClick = {
-                    when {
-                        // 当前页签：只切换整条的展开/收起，不再触发导航。
-                        // 否则会在同一页上再走一次「清栈 + 重建」，视觉上像重进了一次页面。
-                        active -> collapsed = !collapsed
-                        // 其它情况：切页面并收起，只留新页面对应的入口
-                        else -> {
-                            collapsed = true
-                            screen?.let(onSelect)
-                        }
-                    }
+                    // 当前页签点了不做任何事：既不再走一次「清栈 + 重建」（视觉像重进页面），
+                    // 也不会把导航收起来导致切不到别的页面。
+                    if (!active) screen?.let(onSelect)
                 },
                 // 引导要逐个入口挖洞讲解，所以每个入口单独登记一个锚点
                 modifier = Modifier.guideAnchor(

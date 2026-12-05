@@ -135,7 +135,12 @@ class ResourceRepository(
                 issuesUrl = p.issuesUrl ?: "",
                 wikiUrl = p.wikiUrl ?: "",
                 discordUrl = p.discordUrl ?: "",
-                gallery = (p.gallery ?: emptyList()).map { ResourceGallery(it.url, it.title) },
+                // gallery 的 url / title 都必须兜底：服务端存在 title: null 的项目，
+                // 非空声明会在构造 ResourceGallery 时抛异常，整页加载失败
+                gallery = (p.gallery ?: emptyList()).mapNotNull { g ->
+                    val url = g.url?.trim().orEmpty()
+                    if (url.isEmpty()) null else ResourceGallery(url, g.title.orEmpty())
+                },
                 dateCreated = p.dateCreated,
                 dateModified = p.dateModified,
                 source = "modrinth",

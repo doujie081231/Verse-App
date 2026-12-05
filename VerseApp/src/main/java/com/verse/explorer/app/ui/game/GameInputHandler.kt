@@ -677,6 +677,11 @@ class GameInputHandler(
             return true
         }
 
+        // 长按产生的重复按下：Android 会持续发 repeatCount>0 的 ACTION_DOWN，
+        // 而游戏侧只认 PRESS/RELEASE 两种状态，重复 PRESS 没有对应 RELEASE，
+        // 会造成「松手了角色还在走」的黏键与手感迟滞（反馈里的「键鼠卡手」）。
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true
+
         val targets = resolveTargetKeys(keyCode)
         if (targets.isEmpty()) return false
         val bridge = bridgeProvider() ?: return false
