@@ -50,10 +50,12 @@ internal fun TopNavBar(
 ) {
     val density = LocalDensity.current
     var barSize by remember { mutableStateOf(IntSize.Zero) }
-    // 导航常驻全部入口。早期版本「点当前页签收起整条 / 切页自动收起」在实测里
-    // 反复把导航变回一个胶囊：用户在账户页想切主页，点到的却是带文字的「账户」，
-    // 只看到导航一次次收起又展开，页面始终不动（1.6.6 反馈「登上去后切不了界面」）。
-    // 七个入口在横屏手机上约占 236dp，页面标题行本就按这个宽度让位，不需要折叠。
+    // 收起态：切页后只留当前页面对应的那一个入口，点它再展开回整条。
+    // 入口有七个，全带文字会占掉半屏宽，所以默认收着。
+    var collapsed by remember { mutableStateOf(false) }
+    val activeItem = items.firstOrNull { it.screen != null && it.screen.route == currentRoute }
+    // active 为空（当前在版本设置这类子页面）时保持展开，否则会剩一条空白导航
+    val visibleItems = if (collapsed && activeItem != null) listOf(activeItem) else items
 
     Row(
         modifier = modifier
@@ -70,7 +72,7 @@ internal fun TopNavBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        items.forEach { item ->
+        visibleItems.forEach { item ->
             val screen = item.screen
             val active = screen != null && screen.route == currentRoute
             NavPillItem(
@@ -79,9 +81,18 @@ internal fun TopNavBar(
                 active = active,
                 showLabel = active,
                 onClick = {
-                    // 当前页签点了不做任何事：既不再走一次「清栈 + 重建」（视觉像重进页面），
-                    // 也不会把导航收起来导致切不到别的页面。
-                    if (!active) screen?.let(onSelect)
+                    if (active) {
+                        // 当前页签只负责展开，不再切换收起。
+                        // 原来这里写成 `collapsed = !collapsed`：展开态下点一次当前页签就收成
+                        // 一个胶囊，用户看到导航缩起来、页面没动，再点又展开，于是在
+                        // 「收起—展开」之间反复打转，始终切不到别的页面（1.6.6 反馈「登上去
+                        // 后无法切换界面」）。收起只跟随切页发生，点当前页签永远保持展开。
+                        collapsed = false
+                    } else {
+                        // 切页面并收起，只留新页面对应的入口
+                        collapsed = true
+                        screen?.let(onSelect)
+                    }
                 },
                 // 引导要逐个入口挖洞讲解，所以每个入口单独登记一个锚点
                 modifier = Modifier.guideAnchor(
