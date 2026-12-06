@@ -178,20 +178,37 @@ class GameLaunchController(private val context: Context) {
                     val failed = mutableListOf<String>()
                     withContext(kotlinx.coroutines.Dispatchers.IO) {
                         libIssues.forEachIndexed { index, item ->
-                            val url = item.mirrorUrl?.takeIf { it.isNotBlank() } ?: item.downloadUrl
+                            // 传**原始下载地址**，由 SmartDownloadClient 按「下载源」设置展开成
+                            // [BMCLAPI → BMCLAPI 备用 → 阿里云 → 原始] 的候选列表，任一成功即止。
+                            // 不能传 mirrorUrl：那只是候选之一，一旦该镜像节点不可达就再无回退源。
+                            // 三方仓库（整合包自建 maven、spongepowered、blamejared 等）根本没有
+                            // 对应镜像，旧逻辑拿拼出来的镜像地址去下，必然 404 —— 这是启动前补全
+                            // 每次都失败的原因（安装侧 DependencyDownloader 一直是「镜像失败回退原始」，
+                            // 两处口径不一致，这里对齐）。
+                            val url = item.downloadUrl.takeIf { it.isNotBlank() } ?: item.mirrorUrl
                             val path = item.filePath
-                            if (url.isNullOrBlank() || path.isNullOrBlank()) {
-                                failed.add(item.name)
+                            if (url.isBlank() || path.isNullOrBlank()) {
+                                failed.add("${item.name}（清单里没有下载地址）")
                                 return@forEachIndexed
                             }
                             val r = runCatching {
                                 client.download(
                                     originalUrl = url,
                                     targetFile = java.io.File(path),
-                                    expectedSha1 = item.expectedSha1
+                                    // 空白 sha1 不能当哈希用（BMCLAPI/PCL2 清单里是 ""），
+                                    // 否则下载完必然判校验失败、删文件、报错
+                                    expectedSha1 = item.expectedSha1?.takeIf { it.isNotBlank() }
                                 )
                             }.getOrNull()
-                            if (r == null || r.isFailure) failed.add(item.name)
+                            if (r == null || r.isFailure) {
+                                val reason = r?.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                                    ?: if (r == null) "下载客户端异常" else "未知错误"
+                                failed.add("${item.name}（$reason）")
+                                VerseLogger.warn(
+                                    "库下载失败 ${item.name}: $reason <- $url",
+                                    "LaunchController"
+                                )
+                            }
                             _launchState.value = LaunchState(
                                 phase = LaunchPhase.PREPARING,
                                 isLaunching = true,
@@ -207,7 +224,7 @@ class GameLaunchController(private val context: Context) {
                             errors = listOf(
                                 "以下库文件无法下载：${failed.take(5).joinToString("、")}" +
                                     if (failed.size > 5) " 等 ${failed.size} 个" else "",
-                                "请检查网络后重试，或到「下载 → 已安装版本」里重新安装该版本"
+                                "镜像与原始地址均已尝试。可换网络后重试，或到「下载 → 已安装版本」里重新安装该版本"
                             )
                         )
                         VerseLogger.warn("库文件补全失败: ${failed.size} 个", "LaunchController")

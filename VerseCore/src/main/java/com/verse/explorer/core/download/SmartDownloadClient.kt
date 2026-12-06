@@ -188,19 +188,26 @@ class SmartDownloadClient(
 
             if (isCancelled()) throw CancelledException()
 
+            // 空白 SHA-1 一律视为「没有哈希可校验」。
+            // BMCLAPI 与 PCL2 生成的版本 JSON 会写 `"sha1": ""`（镜像侧不提供哈希），
+            // 若直接拿空串比较，任何文件都「校验不符」：先删再下、下完再删，
+            // 启动前补全因此对每个库都返回失败。安装侧一直在用 sha1.ifEmpty { null }，
+            // 这里对齐同一口径。
+            val expectSha1 = expectedSha1?.takeIf { it.isNotBlank() }
+
             // 已存在文件的复用判定：
             //  - 已知总量且长度吻合时做完整性校验，通过则直接跳过；
             //  - 长度不符（半截文件）时保留文件进入续传流程，不做整文件校验
             //    （否则中断残留的 .part 会被误判损坏直接删除，无法续传）
             if (targetFile.exists() && targetFile.length() > 0) {
                 val sizeComplete = if (knownSize > 0) targetFile.length() == knownSize else true
-                if (expectedSha1 != null && sizeComplete) {
+                if (expectSha1 != null && sizeComplete) {
                     val actualSha1 = calculateSHA1(targetFile)
-                    if (actualSha1.equals(expectedSha1, ignoreCase = true)) {
+                    if (actualSha1.equals(expectSha1, ignoreCase = true)) {
                         return@withContext Result.success(targetFile)
                     }
                     targetFile.delete()
-                } else if (expectedSha1 == null && sizeComplete) {
+                } else if (expectSha1 == null && sizeComplete) {
                     if (targetFile.length() > 1024) {
                         return@withContext Result.success(targetFile)
                     }
@@ -216,22 +223,22 @@ class SmartDownloadClient(
 
             // 大文件（已知大小 >5MB）才走分块；其他全部顺序镜像列表，跳过 probe 开销
             val result = if (knownSize > CHUNKED_FILE_SIZE_THRESHOLD && urls.size > 1) {
-                downloadChunkedWithProbing(urls, targetFile, expectedSha1, knownSize, isCancelled, onProgress)
+                downloadChunkedWithProbing(urls, targetFile, expectSha1, knownSize, isCancelled, onProgress)
             } else {
-                downloadWithMirrorFallback(urls, targetFile, expectedSha1, isCancelled, onProgress)
+                downloadWithMirrorFallback(urls, targetFile, expectSha1, isCancelled, onProgress)
             }
 
             if (isCancelled()) throw CancelledException()
 
             if (result) {
                 var sha1Verified = false
-                if (expectedSha1 != null) {
+                if (expectSha1 != null) {
                     val actualSha1 = calculateSHA1(targetFile)
-                    if (!actualSha1.equals(expectedSha1, ignoreCase = true)) {
-                        Log.e(TAG, "SHA1 mismatch for ${targetFile.name}: expected=$expectedSha1 actual=$actualSha1")
+                    if (!actualSha1.equals(expectSha1, ignoreCase = true)) {
+                        Log.e(TAG, "SHA1 mismatch for ${targetFile.name}: expected=$expectSha1 actual=$actualSha1")
                         com.verse.explorer.core.log.DownloadLog.write(
                             "download",
-                            "SHA1 校验失败: ${targetFile.name} expected=$expectedSha1 actual=$actualSha1"
+                            "SHA1 校验失败: ${targetFile.name} expected=$expectSha1 actual=$actualSha1"
                         )
                         targetFile.delete()
                         return@withContext Result.failure(Exception("SHA1 校验失败: ${targetFile.name}"))

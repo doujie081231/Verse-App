@@ -285,9 +285,11 @@ class DependencyChecker(private val context: Context) {
             if (versionJson.exists()) {
                 try {
                     val json = gson.fromJson(versionJson.readText(), JsonObject::class.java)
+                    // 空白 sha1 视为无哈希（同 checkLibraries 的口径），只做存在性判断
                     expectedSha1 = json.getAsJsonObject("downloads")
                         ?.getAsJsonObject("client")
                         ?.get("sha1")?.asString
+                        ?.takeIf { it.isNotBlank() }
 
                     if (expectedSha1 != null) {
                         val actualSha1 = HashUtils.sha1File(clientJar)
@@ -388,7 +390,9 @@ class DependencyChecker(private val context: Context) {
 
                 totalCount++
                 val libFile = File(librariesDir, path)
-                val expectedSha1 = artifact.get("sha1")?.asString
+                // 空白 sha1（BMCLAPI / PCL2 生成的清单常写 ""）按「无哈希」处理：
+                // 否则每个已存在的库都会被判成 CORRUPTED，启动前每次都触发全量补全
+                val expectedSha1 = artifact.get("sha1")?.asString?.takeIf { it.isNotBlank() }
                 val expectedSize = artifact.get("size")?.asLong ?: 0L
 
                 if (!libFile.exists()) {

@@ -246,6 +246,14 @@ object GameConfig {
             .replace("https://objects.githubusercontent.com/", "https://ghp.ci/https://objects.githubusercontent.com/")
     }
 
+    /**
+     * 库文件镜像地址；**没有可用镜像时返回空串**，由调用方回退到原始 URL。
+     *
+     * 原实现兜底无条件拼 `BMCLAPI_ROOT/libraries/$path`：版本 JSON 里 `downloads.artifact.url`
+     * 指向未收录的第三方仓库时（整合包自建 maven、repo.spongepowered.org、maven.blamejared.com
+     * 等），物理路径并不存在于 BMCLAPI 的 /libraries 下，这个 URL 必然 404 —— 启动前补全
+     * 只要碰到一个这样的库就整批失败。现在只做「映射表命中就替换」，未命中一律交还原始 URL。
+     */
     fun getMirrorUrl(originalUrl: String?, path: String?): String {
         if (originalUrl == null) return ""
         if (path != null) {
@@ -254,7 +262,7 @@ object GameConfig {
                     return originalUrl.replace(original, mirror)
                 }
             }
-            return "${BMCLAPI_ROOT}/libraries/$path"
+            return ""
         }
         return replaceWithMirror(originalUrl)
     }
