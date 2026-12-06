@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
@@ -128,9 +129,22 @@ class ProcessService : Service() {
         // 复现桌面 FCL 原版跑 installertools 处理器的方式；stdout+stderr 合并落盘到
         // 外部可读文件，避免 pojava fc 管道的 stderr 丢失导致退出码 6 无任何日志。
         // JRE 二进制完整性先校验（bin/java + lib/libjli.so 存在），失败回退 FCL API installer。
+        //
+        // 【Android 10+ 不可 exec】从 API 29 起，应用私有数据目录是 W^X 的：
+        // 即使把 bin/java 改成 755，exec(2) 仍返回 EACCES。实测反馈日志里每一条处理器都是
+        //   !! exec failed: IOException: Cannot run program ".../files/jre/jre-21-aarch64/bin/java":
+        //      error=13, Permission denied
+        // 之后才落到 FCL 的 in-process 通道。这条路在受支持的系统上永远走不通，只是白跑一次
+        // 并让日志看起来像「JRE 坏了」。ZL2 同样只用 in-process（独立 :jvm 进程里
+        // CreateJavaVM），从不 exec 应用目录里的二进制。这里按 SDK 版本分流：
+        // API <= 28 保留 exec（可执行且能拿到独立 stdout），API >= 29 直接走 in-process。
+        val canExecFromAppData = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
         val javaExec = File(jreRoot, "bin/java")
         val jreLib = File(File(jreRoot, "lib"), "libjli.so")
-        if (javaExec.isFile && (jreLib.isFile || jreLib.exists())) {
+        if (!canExecFromAppData) {
+            appendDiag("== exec skipped: SDK ${Build.VERSION.SDK_INT} >= 29 (W^X), using in-process JVM")
+        }
+        if (canExecFromAppData && javaExec.isFile && (jreLib.isFile || jreLib.exists())) {
             try {
                 // Android 应用进程 exec(2) 需要可执行位；JRE 解压后可能未设置，
                 // 递归对 bin/ 与 lib/ 下文件设置可执行位（与游戏启动 ensureJreExecutable 一致）

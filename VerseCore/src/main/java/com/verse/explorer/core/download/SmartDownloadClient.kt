@@ -123,8 +123,16 @@ class SmartDownloadClient(
         /** 分块数量上限 */
         private const val MAX_CHUNKS = 8
 
-        /** 低速检测阈值：20KB/s */
-        private const val LOW_SPEED_THRESHOLD = 20L * 1024
+        /**
+         * 低速检测阈值：64KB/s（15s 窗口）
+         *
+         * 20KB/s 太宽松：1.6.8 反馈里同一个 2.7MB 的 iris jar 正常时 4s 下完，
+         * 出问题时拖了 84~117s（24~33KB/s，刚好卡在旧阈值之上），既不触发换源也不触发
+         * readTimeout，用户看到的就是「模组下载特别慢」。
+         * 只有「后面还有候选源」时才做低速中断；最后一个候选不做低速中断，
+         * 保证慢网下仍能下完（真正的卡死由 30s readTimeout 兜底）。
+         */
+        private const val LOW_SPEED_THRESHOLD = 64L * 1024
 
         /** 低速检测窗口：15s */
         private const val LOW_SPEED_CHECK_INTERVAL = 15_000L
@@ -641,8 +649,10 @@ class SmartDownloadClient(
         if (availableUrls.isEmpty()) return false
 
         var lastError: Exception? = null
-        for (url in availableUrls) {
+        for ((index, url) in availableUrls.withIndex()) {
             if (isCancelled()) return false
+            // 还有候选源时才允许「低速换源」；最后一个源慢也让它下完，否则慢网直接失败
+            val canSwitchOnLowSpeed = index < availableUrls.lastIndex
             var attempt = 0
             // 单源内重试：临时网络错误重试同一源（半截文件续传），
             // 4xx（源无此文件）与低速源立即换源，不再空转
@@ -650,7 +660,9 @@ class SmartDownloadClient(
                 if (isCancelled()) return false
                 try {
                     // 小文件直接写目标文件，避免 .tmp rename 的 IO 开销
-                    val success = downloadSingleStreamWithLowSpeedDetection(url, targetFile, isCancelled, onProgress, url)
+                    val success = downloadSingleStreamWithLowSpeedDetection(
+                        url, targetFile, isCancelled, onProgress, url, canSwitchOnLowSpeed
+                    )
                     if (success) {
                         if (expectedSha1 != null) {
                             val actualSha1 = calculateSHA1(targetFile)
@@ -698,7 +710,8 @@ class SmartDownloadClient(
         targetFile: File,
         isCancelled: () -> Boolean,
         onProgress: (Progress) -> Unit,
-        mirrorName: String
+        mirrorName: String,
+        canSwitchOnLowSpeed: Boolean = true
     ): Boolean = withContext(Dispatchers.IO) {
         // 断点续传：目标存在半截数据时从其末尾字节续传（服务端 206 才续，200 全量重来）
         val resumeFrom = if (targetFile.exists() && targetFile.length() > 0) targetFile.length() else 0L
@@ -764,8 +777,9 @@ class SmartDownloadClient(
                             val speedBps = if (windowMs > 0) windowBytes * 1000 / windowMs else 0
                             // 不设已下载量门槛：小文件（库 jar 多为几十 KB）卡流时
                             // 永远达不到大门槛，readTimeout 又被 trickle 字节喂着不触发 → 整批挂住。
-                            // 15s 窗口 <20KB/s 即换源，半截文件由下一源续传。
-                            if (speedBps < LOW_SPEED_THRESHOLD) {
+                            // 15s 窗口低于阈值即换源，半截文件由下一源续传；
+                            // 最后一个候选不做低速中断（canSwitchOnLowSpeed=false），慢网也能下完。
+                            if (canSwitchOnLowSpeed && speedBps < LOW_SPEED_THRESHOLD) {
                                 Log.w(TAG, "Low speed detected from $mirrorName: ${speedBps / 1024}KB/s, switching mirror")
                                 throw LowSpeedException(speedBps)
                             }

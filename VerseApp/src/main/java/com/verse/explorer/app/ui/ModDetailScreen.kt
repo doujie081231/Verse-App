@@ -617,6 +617,36 @@ fun ModDetailScreen(
     }
 
     /**
+     * 把默认选中的文件版本对齐到目标实例的加载器。
+     *
+     * 原先 `selectedVersion = versions.firstOrNull()`：Modrinth 的版本列表按发布时间倒序，
+     * 同一模组常有 Fabric / NeoForge 两套文件，第一条经常是 Fabric 的。装进 NeoForge 实例时
+     * 就会按这个 Fabric 版本的依赖去下一个 `fabric-api`（1.6.6 反馈「下载 neo 模组，一键下载
+     * 下了个 fabric api」）。这里按实例加载器挑第一个匹配的文件版本，没有匹配时保持原选择。
+     *
+     * 对齐 ZL2 `DownloadDialog`：先按游戏版本 + 加载器过滤可下载版本，再让用户选。
+     */
+    fun alignSelectedVersionToLoader(versionId: String) {
+        val filterLoaders = com.verse.explorer.app.game.ModFilterResolver
+            .forVersion(context, versionId).loaders
+        if (filterLoaders.isEmpty()) return
+        val all = versions
+        if (all.isEmpty()) return
+        val current = selectedVersion
+        val currentOk = current != null && current.loaders.any { it.lowercase() in filterLoaders }
+        if (currentOk) return
+        val matched = all.firstOrNull { v -> v.loaders.any { it.lowercase() in filterLoaders } }
+        if (matched != null) {
+            selectedVersion = matched
+            VerseLogger.info(
+                "版本自动切到加载器匹配项：${matched.versionNumber} " +
+                    "loaders=${matched.loaders} (目标 $filterLoaders)",
+                "ModDetail"
+            )
+        }
+    }
+
+    /**
      * 打开安装对话框（对齐 ZL2 `DownloadDialog`）：
      * 先把依赖项目信息解析好，再一次性展示「依赖清单 + 游戏版本选择」，
      * 确认后才开始下载，避免了「先下载本体、再事后问前置」的两段式交互。
@@ -646,6 +676,13 @@ fun ModDetailScreen(
                 return@launch
             }
             installDependencyItems = withContext(Dispatchers.IO) { loadInstallDependencies() }
+            // 依赖清单是按 selectedVersion 算出来的，必须先把文件版本对齐到目标实例的加载器，
+            // 否则 NeoForge 实例会把 Fabric 版本的前置（fabric-api）一起拉下来
+            (SettingsRepository.getCustomSetting("last_version")
+                ?: installedVersions.firstOrNull()?.id)?.let { probeId ->
+                alignSelectedVersionToLoader(probeId)
+                installDependencyItems = withContext(Dispatchers.IO) { loadInstallDependencies() }
+            }
             showInstallDialog = true
         }
     }

@@ -25,6 +25,17 @@ object ModConflictScanner {
 
     data class Dependency(val modId: String, val mandatory: Boolean)
 
+    /**
+     * NeoForge / Forge 的依赖声明有四类，只有 `required` 才该进「缺少前置」：
+     * `[[dependencies.<modid>]]` 里 `type = "required" | "optional" | "incompatible" | "discouraged"`，
+     * 老写法没有 `type`，用 `mandatory = true/false`。
+     *
+     * 只按 `mandatory` 解析时，`incompatible`（配套模组不能装）与 `optional` 会因为缺字段
+     * 落到默认值 true 而全部被当成必装前置，扫描结果里就出现「需要一个根本不存在的模组」
+     * （1.6.8 反馈：原版/正常环境也报缺少一个不存在的前置）。这里按四类语义区分。
+     */
+    private enum class DepKind { REQUIRED, OPTIONAL, IGNORED }
+
     data class LocalMod(
         val file: File,
         val modId: String,
@@ -84,12 +95,12 @@ object ModConflictScanner {
             )
         }
 
-        // 2) 缺少必需前置
-        val installedIds = mods.map { it.modId }.toSet()
+        // 2) 缺少必需前置（id 一律按小写比对：清单里的 modId 大小写常与 jar 内声明不一致）
+        val installedIds = mods.map { it.modId.lowercase() }.toSet()
         mods.forEach { mod ->
             mod.dependencies
                 .filter { it.mandatory && it.modId.lowercase() !in PLATFORM_IDS }
-                .filter { it.modId !in installedIds }
+                .filter { it.modId.lowercase() !in installedIds }
                 .forEach { dep ->
                     conflicts += Conflict(
                         kind = Conflict.Kind.MISSING_DEPENDENCY,
@@ -156,7 +167,7 @@ object ModConflictScanner {
 
     /**
      * 最小 TOML 解析：只取第一个 `[[mods]]` 段的 modId/displayName/version，
-     * 以及 `[[dependencies.<modid>]]` 段里的 modId + mandatory。
+     * 以及 `[[dependencies.<modid>]]` 段里的 modId + 依赖类型。
      * 完整 TOML 解析器不在本模块职责内，够用即可。
      */
     private fun parseForgeToml(jar: File, text: String): LocalMod? {
@@ -167,16 +178,26 @@ object ModConflictScanner {
         val deps = mutableListOf<Dependency>()
 
         var depModId = ""
-        var depMandatory = true
+        var depKind = DepKind.REQUIRED
+        var depHasExplicitKind = false
 
         fun flushDep() {
-            if (depModId.isNotBlank()) deps += Dependency(depModId, depMandatory)
+            if (depModId.isNotBlank()) {
+                when (depKind) {
+                    DepKind.REQUIRED -> deps += Dependency(depModId, true)
+                    DepKind.OPTIONAL -> deps += Dependency(depModId, false)
+                    // incompatible / discouraged：不是「需要它」，不能当缺失前置
+                    DepKind.IGNORED -> Unit
+                }
+            }
             depModId = ""
-            depMandatory = true
+            depKind = DepKind.REQUIRED
+            depHasExplicitKind = false
         }
 
         text.lineSequence().forEach { rawLine ->
-            val line = rawLine.trim()
+            // 去掉行尾注释：mods.toml 里 `type = "required" # 说明` 很常见
+            val line = rawLine.trim().substringBefore(" #").trim()
             when {
                 line.startsWith("[[dependencies.") -> {
                     flushDep()
@@ -206,7 +227,19 @@ object ModConflictScanner {
 
                         "dependencies" -> when (key) {
                             "modId" -> depModId = value
-                            "mandatory" -> depMandatory = value.equals("true", true)
+                            // 新格式（NeoForge / Forge 1.20+）
+                            "type" -> {
+                                depHasExplicitKind = true
+                                depKind = when (value.lowercase()) {
+                                    "required" -> DepKind.REQUIRED
+                                    "optional" -> DepKind.OPTIONAL
+                                    else -> DepKind.IGNORED
+                                }
+                            }
+                            // 旧格式：只有 mandatory，没有 type
+                            "mandatory" -> if (!depHasExplicitKind) {
+                                depKind = if (value.equals("true", true)) DepKind.REQUIRED else DepKind.OPTIONAL
+                            }
                         }
                     }
                 }

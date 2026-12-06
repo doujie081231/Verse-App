@@ -1512,6 +1512,24 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
     public static boolean handleKeyEvent(View v, int keyCode, KeyEvent event, InputConnection ic) {
         if (!SdlBridge.getSdlEnabled()) return false;
+
+        //输入法（软键盘）合成的可打印字符事件不代表游戏按键：
+        //不生成 SDL 按键事件，仅在文本通道可接收时转为文本提交
+        //（对齐 ZL2 SDLActivity.handleKeyEvent 的同名分支：Gboard/搜狗等 IME 会把
+        // 「按键上屏」模式的字母以 FLAG_SOFT_KEYBOARD 的 KeyEvent 送来，keyCode 往往是
+        // KEYCODE_UNKNOWN(0)，走下面的 onNativeKeyDown 只会给游戏一个无意义的按键，
+        // 文本永远到不了输入框 —— 表现就是「键盘弹出来了但打不了字」）
+        if ((event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0 && isTextInputEvent(event)) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && SdlImeController.isInputAccepted()) {
+                if (ic != null) {
+                    ic.commitText(String.valueOf((char) event.getUnicodeChar()), 1);
+                } else {
+                    SDLInputConnection.nativeCommitText(String.valueOf((char) event.getUnicodeChar()), 1);
+                }
+            }
+            return true;
+        }
+
         int deviceId = event.getDeviceId();
         int source = event.getSource();
 

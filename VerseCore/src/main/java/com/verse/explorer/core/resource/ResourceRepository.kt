@@ -389,7 +389,7 @@ class ResourceRepository(
                     }
                 }
                 if (!reused) {
-                    smartClient.download(
+                    val result = smartClient.download(
                         originalUrl = primaryFile.url,
                         targetFile = cacheFile,
                         expectedSha1 = primaryFile.sha1.ifBlank { null },
@@ -399,6 +399,21 @@ class ResourceRepository(
                             onProgress(it.downloaded, it.total, it.speed)
                         }
                     )
+                    // 结果必须判！旧实现丢弃了返回值：下载失败（所有镜像不可用 / SHA1 不符）
+                    // 也照样往下走，把残缺的 .part 拷进 mods 并回报「下载完成」。
+                    // 用户侧表现是「下载完成但游戏起不来」，日志里那次失败之后紧跟着一条
+                    // `zip END header not found`——整个 mods 目录被一个半截 jar 拖崩
+                    // （1.6.8 反馈「不装 MOD 也报冲突/原版也崩」）。
+                    if (result.isFailure) {
+                        cacheFile.delete()
+                        throw result.exceptionOrNull()
+                            ?: IOException("下载失败: ${primaryFile.filename.ifBlank { safeName }}")
+                    }
+                    // 双保险：JAR 类资源落盘前必须能当 zip 打开
+                    if (safeName.endsWith(".jar", ignoreCase = true) && !isValidZip(cacheFile)) {
+                        cacheFile.delete()
+                        throw IOException("下载的文件不完整（不是有效 jar）: $safeName")
+                    }
                 }
 
                 val versionsDir = GameConfig.getVersionsDir(gameDir)
@@ -499,7 +514,7 @@ class ResourceRepository(
                     }
                 }
                 if (!reused) {
-                    smartClient.download(
+                    val result = smartClient.download(
                         originalUrl = primaryFile.url,
                         targetFile = cacheFile,
                         expectedSha1 = primaryFile.sha1.ifBlank { null },
@@ -507,6 +522,16 @@ class ResourceRepository(
                         isCancelled = isCancelled,
                         onProgress = { onProgress(it.downloaded, it.total, it.speed) }
                     )
+                    // 同 downloadVersionForVersions：失败必须中断，不能拿半截文件落盘
+                    if (result.isFailure) {
+                        cacheFile.delete()
+                        throw result.exceptionOrNull()
+                            ?: IOException("下载失败: ${primaryFile.filename.ifBlank { safeName }}")
+                    }
+                    if (safeName.endsWith(".jar", ignoreCase = true) && !isValidZip(cacheFile)) {
+                        cacheFile.delete()
+                        throw IOException("下载的文件不完整（不是有效 jar）: $safeName")
+                    }
                 }
 
                 val installed = mutableListOf<File>()
@@ -533,6 +558,16 @@ class ResourceRepository(
      */
     private fun findExistingMod(versionsDir: File, fileName: String, expectedSha1: String): File? =
         findExistingFileInVersions(versionsDir, "mods", fileName, expectedSha1)
+
+    /**
+     * 能否作为 zip 打开（中心目录可读）。
+     *
+     * 半截下载的文件长度可能看着正常，但缺少 zip 结尾的中心目录 —— Fabric/Forge
+     * 扫描模组时会直接抛 `zip END header not found` 并让整个游戏起不来。
+     */
+    private fun isValidZip(file: File): Boolean = runCatching {
+        java.util.zip.ZipFile(file).use { zip -> zip.entries().hasMoreElements() }
+    }.getOrDefault(false)
 
     /** 在所有版本目录的 [folder] 子目录中查找同名且同 SHA1 的文件，找到则返回，否则返回 null */
     private fun findExistingFileInVersions(

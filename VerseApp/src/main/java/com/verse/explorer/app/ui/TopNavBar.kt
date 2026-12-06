@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,7 +54,18 @@ internal fun TopNavBar(
     // 收起态：切页后只留当前页面对应的那一个入口，点它再展开回整条。
     // 入口有七个，全带文字会占掉半屏宽，所以默认收着。
     var collapsed by remember { mutableStateOf(false) }
+    // 收起动作要等路由真的切换后再做：切页瞬间 currentRoute 还是旧页面，
+    // 立刻收起会先把「旧页面的胶囊」摆出来、再用 animateContentSize 缩一遍，
+    // 这段时间里每个入口的位置都在动，用户在动画中再点一下就会点到相邻的入口
+    // （1.6.7 反馈「点主页跳到账户、点账户变成皮肤」）。
+    var pendingCollapse by remember { mutableStateOf(false) }
     val activeItem = items.firstOrNull { it.screen != null && it.screen.route == currentRoute }
+    LaunchedEffect(currentRoute) {
+        if (pendingCollapse) {
+            pendingCollapse = false
+            collapsed = true
+        }
+    }
     // active 为空（当前在版本设置这类子页面）时保持展开，否则会剩一条空白导航
     val visibleItems = if (collapsed && activeItem != null) listOf(activeItem) else items
 
@@ -89,9 +101,12 @@ internal fun TopNavBar(
                         // 后无法切换界面」）。收起只跟随切页发生，点当前页签永远保持展开。
                         collapsed = false
                     } else {
-                        // 切页面并收起，只留新页面对应的入口
-                        collapsed = true
-                        screen?.let(onSelect)
+                        // 切页面并收起：收起要等路由切换后再落地（见 pendingCollapse 注释），
+                        // 否则动画期间入口位置漂移，紧接着的第二次点击会落到隔壁入口上
+                        screen?.let {
+                            pendingCollapse = true
+                            onSelect(it)
+                        }
                     }
                 },
                 // 引导要逐个入口挖洞讲解，所以每个入口单独登记一个锚点

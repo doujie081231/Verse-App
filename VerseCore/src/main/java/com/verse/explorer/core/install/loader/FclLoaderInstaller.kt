@@ -32,6 +32,24 @@ object FclLoaderInstaller {
     private const val BMCL = "https://bmclapi2.bangbang93.com"
     private const val FABRIC_META = "https://meta.fabricmc.net/v2/versions/loader"
 
+    /**
+     * Forge 安装器的候选下载地址（镜像优先，官方兜底）。
+     *
+     * `FileDownloadTask` 只在当前地址抛 IOException 时才换下一个候选，所以候选表里必须
+     * 同时有官方地址；只给镜像时，镜像节点一 reset 就是硬失败。
+     * 1.7.10 等老版本走的是 universal jar，文件名规则不同（取不到会 404），
+     * 这条链路一直由 BMCLAPI 提供且实测可用，这里只补现代版的 installer 坐标。
+     */
+    private fun forgeInstallerUrls(mcVersion: String, loaderVersion: String): List<String> {
+        val coord = "$mcVersion-$loaderVersion"
+        return listOf(
+            "$BMCL/forge/download?mcversion=$mcVersion&version=$loaderVersion" +
+                "&branch=&category=installer&format=jar",
+            "https://maven.minecraftforge.net/net/minecraftforge/forge/$coord/forge-$coord-installer.jar",
+            "https://files.minecraftforge.net/maven/net/minecraftforge/forge/$coord/forge-$coord-installer.jar"
+        )
+    }
+
     suspend fun installFcl(
         gameDir: File,
         versionId: String,
@@ -70,7 +88,13 @@ object FclLoaderInstaller {
                     versionId,
                     loaderVersion,
                     Instant.now(),
-                    listOf("$BMCL/forge/download?mcversion=$versionId&version=$loaderVersion&branch=&category=installer&format=jar")
+                    // 安装器候选必须是「官方 + 镜像」两条，镜像只是加速而非唯一来源。
+                    // 旧实现只给 BMCLAPI 的 /forge/download：镜像节点 Connection reset 时
+                    // 整条安装立刻以「Unable to download ... Connection reset」失败，
+                    // 用户看到的就是「所有版本的 Forge/NeoForge 都下不了」
+                    // （1.6.7 反馈 + download.log 原文）。对齐 ZL2 的
+                    // orderCandidates(official, mirror) 语义：官方地址始终留在候选里。
+                    forgeInstallerUrls(versionId, loaderVersion)
                 )
                 "neoforge" -> {
                     // 与 FCL 一致：经 NeoForgeBMCLVersionList 按 MC 版本取远程版本
