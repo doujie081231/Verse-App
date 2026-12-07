@@ -219,6 +219,9 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     /** If shared libraries (e.g. SDL or the native application) could not be loaded. */
     public static boolean mBrokenLibraries = true;
 
+    /** handleKeyEvent 的 SDL 门禁日志只记一次，避免门禁关闭期间逐键落盘 */
+    private static boolean sKeyGateLogged;
+
     // Main components
     protected static Activity mSingleton;
     protected static SDLSurface mSurface;
@@ -1476,6 +1479,10 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
      * This method is called by SDL using JNI.
      */
     public static boolean showTextInput(int input_type, int x, int y, int w, int h) {
+        //native 侧调用此方法即代表游戏的文本输入通道已打开，是「打不了字」排查的第一个观测点
+        SdlImeLog.i(TAG, "showTextInput: type=0x" + Integer.toHexString(input_type)
+                + " rect=" + x + "," + y + "," + w + "," + h
+                + " sdlEnabled=" + SdlBridge.getSdlEnabled());
         return SdlImeController.requestShow(SdlImeController.Source.GAME, input_type, x, y, w, h);
     }
 
@@ -1492,11 +1499,15 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
      */
     public static void onNativeTextInput(String text) {
         if (!SdlBridge.getSdlEnabled() || text == null || text.isEmpty()) {
+            SdlImeLog.d(TAG, "onNativeTextInput: dropped (sdlEnabled=" + SdlBridge.getSdlEnabled()
+                    + ", empty=" + (text == null || text.isEmpty()) + ")");
             return;
         }
         try {
             SDLInputConnection.nativeCommitText(text, 1);
+            SdlImeLog.d(TAG, "onNativeTextInput: forwarded len=" + text.length());
         } catch (UnsatisfiedLinkError ignored) {
+            SdlImeLog.w(TAG, "onNativeTextInput: nativeCommitText missing");
         }
     }
 
@@ -1511,7 +1522,14 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     }
 
     public static boolean handleKeyEvent(View v, int keyCode, KeyEvent event, InputConnection ic) {
-        if (!SdlBridge.getSdlEnabled()) return false;
+        if (!SdlBridge.getSdlEnabled()) {
+            if (!sKeyGateLogged) {
+                //只在首次记录：门禁关闭时按键会持续到达，逐条落盘会把输入拖慢
+                sKeyGateLogged = true;
+                SdlImeLog.w(TAG, "handleKeyEvent: SDL not enabled, key events dropped until game starts");
+            }
+            return false;
+        }
 
         //输入法（软键盘）合成的可打印字符事件不代表游戏按键：
         //不生成 SDL 按键事件，仅在文本通道可接收时转为文本提交
@@ -1520,7 +1538,13 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         // KEYCODE_UNKNOWN(0)，走下面的 onNativeKeyDown 只会给游戏一个无意义的按键，
         // 文本永远到不了输入框 —— 表现就是「键盘弹出来了但打不了字」）
         if ((event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0 && isTextInputEvent(event)) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && SdlImeController.isInputAccepted()) {
+            boolean accepted = SdlImeController.isInputAccepted();
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                SdlImeLog.i(TAG, "handleKeyEvent: soft-keyboard text keyCode=" + keyCode
+                        + " unicode=U+" + Integer.toHexString(event.getUnicodeChar()).toUpperCase()
+                        + " accepted=" + accepted + " ic=" + (ic != null));
+            }
+            if (event.getAction() == KeyEvent.ACTION_DOWN && accepted) {
                 if (ic != null) {
                     ic.commitText(String.valueOf((char) event.getUnicodeChar()), 1);
                 } else {

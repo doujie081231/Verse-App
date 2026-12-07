@@ -23,7 +23,6 @@ import static android.text.InputType.TYPE_TEXT_VARIATION_NORMAL;
 
 import android.content.Context;
 import android.os.Looper;
-import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -85,7 +84,11 @@ final class SdlImeController {
     }
 
     static boolean requestShow(Source source, int inputType, int x, int y, int w, int h) {
-        Log.i(TAG, "IME: show requested by " + source);
+        SdlImeLog.i(TAG, "IME: show requested by " + source
+                + " type=0x" + Integer.toHexString(inputType)
+                + " rect=" + x + "," + y + "," + w + "," + h
+                + " textInputActive=" + mTextInputActive
+                + " forced=" + mForcedByLauncher);
         if (source == Source.GAME) {
             mTextInputActive = true;
         }
@@ -93,7 +96,9 @@ final class SdlImeController {
     }
 
     static void requestHide(Source source) {
-        Log.i(TAG, "IME: hide requested by " + source);
+        SdlImeLog.i(TAG, "IME: hide requested by " + source
+                + " textInputActive=" + mTextInputActive
+                + " forced=" + mForcedByLauncher);
         if (source == Source.GAME) {
             mTextInputActive = false;
         }
@@ -108,7 +113,7 @@ final class SdlImeController {
         if (!SdlBridge.getSdlEnabled()) return;
         if (visible && isUnwantedImeVisible()) {
             // IME 在通道关闭后自行弹出时强制按回
-            Log.w(TAG, "IME: unwanted visibility while text input channel is closed, forcing hide");
+            SdlImeLog.w(TAG, "IME: unwanted visibility while text input channel is closed, forcing hide");
             forceHideIme();
             return;
         }
@@ -116,7 +121,7 @@ final class SdlImeController {
             return;
         }
         mKeyboardShown = visible;
-        Log.i(TAG, "IME: visibility changed to " + (visible ? "shown" : "hidden"));
+        SdlImeLog.i(TAG, "IME: visibility changed to " + (visible ? "shown" : "hidden"));
         if (visible) {
             SDLActivity.onNativeScreenKeyboardShown();
         } else {
@@ -145,7 +150,7 @@ final class SdlImeController {
 
     private static void doShow(Source source, int inputType, int x, int y, int w, int h) {
         if (SDLActivity.mLayout == null) {
-            Log.w(TAG, "IME: no layout available, show by " + source + " ignored");
+            SdlImeLog.w(TAG, "IME: no layout available, show by " + source + " ignored");
             return;
         }
 
@@ -155,17 +160,17 @@ final class SdlImeController {
             // 游戏侧文本输入通道关闭（如模组自绘输入界面会主动关闭通道）时，
             // 启动器显式唤起输入法需代为激活 native 通道，否则输入文本无法送达游戏
             if (!SdlBridge.setNativeTextInputActive(true)) {
-                Log.w(TAG, "IME: show by " + source + " rejected, native text input unavailable");
+                SdlImeLog.w(TAG, "IME: show by " + source + " rejected, native text input unavailable");
                 return;
             }
             mForcedByLauncher = true;
-            Log.i(TAG, "IME: native text input force-activated by " + source);
+            SdlImeLog.i(TAG, "IME: native text input force-activated by " + source);
         }
 
         // 自动弹出被关闭时延迟落编辑视图，但焦点落在隐藏编辑器上会让后续实体键盘输入触发软键盘
         boolean autoShow = source != Source.GAME || SdlBridge.getSdlImeAutoShowEnabled();
         if (!autoShow && mEdit == null) {
-            Log.i(TAG, "IME: auto show suppressed by launcher setting, editor deferred");
+            SdlImeLog.i(TAG, "IME: auto show suppressed by launcher setting, editor deferred");
             return;
         }
 
@@ -193,20 +198,26 @@ final class SdlImeController {
         }
 
         if (mKeyboardShown) {
-            Log.i(TAG, "IME: already visible, show by " + source + " ignored");
+            SdlImeLog.i(TAG, "IME: already visible, show by " + source + " ignored");
             return;
         }
         if (!autoShow) {
-            Log.i(TAG, "IME: auto show suppressed by launcher setting");
+            SdlImeLog.i(TAG, "IME: auto show suppressed by launcher setting");
             return;
         }
 
         InputMethodManager imm = (InputMethodManager) SDLActivity.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         imm.showSoftInput(mEdit, 0);
-        if (imm.isAcceptingText()) {
+        boolean accepting = imm.isAcceptingText();
+        if (accepting) {
             mKeyboardShown = true;
-            Log.i(TAG, "IME: shown by " + source);
+            SdlImeLog.i(TAG, "IME: shown by " + source + " (accepting=" + accepting + ")");
             SDLActivity.onNativeScreenKeyboardShown();
+        } else {
+            //showSoftInput 请求成功但输入法没有真正起来（无输入法 / 系统拒绝 / 窗口未聚焦）
+            SdlImeLog.w(TAG, "IME: showSoftInput did not take effect by " + source
+                    + " (accepting=false, editFocused=" + mEdit.hasFocus()
+                    + ", editAttached=" + (mEdit.getWindowToken() != null) + ")");
         }
     }
 
@@ -229,18 +240,19 @@ final class SdlImeController {
     private static void doHide(Source source) {
         if (mForcedByLauncher && source != Source.GAME) {
             // 还原启动器代开的 native 通道（游戏自行关闭时已无需重复操作）
-            SdlBridge.setNativeTextInputActive(false);
+            boolean restored = SdlBridge.setNativeTextInputActive(false);
+            SdlImeLog.i(TAG, "IME: launcher-forced channel released, native=" + restored);
         }
         mForcedByLauncher = false;
 
         if (mEdit == null) {
-            Log.i(TAG, "IME: no text edit available, hide ignored");
+            SdlImeLog.i(TAG, "IME: no text edit available, hide ignored");
             return;
         }
         forceHideIme();
         if (mKeyboardShown) {
             mKeyboardShown = false;
-            Log.i(TAG, "IME: hidden");
+            SdlImeLog.i(TAG, "IME: hidden");
             SDLActivity.onNativeScreenKeyboardHidden();
         }
 
@@ -261,7 +273,7 @@ final class SdlImeController {
                 ((ViewGroup) parent).removeView(mEdit);
             }
             mEdit = null;
-            Log.i(TAG, "IME: text edit removed from view tree");
+            SdlImeLog.i(TAG, "IME: text edit removed from view tree");
         }
         ViewGroup layout = SDLActivity.mLayout;
         if (layout != null && layout.getWindowToken() != null) {
@@ -285,7 +297,7 @@ final class SdlImeController {
         if (!isUnwantedImeVisible()) {
             return;
         }
-        Log.i(TAG, "IME: re-hide to suppress stubborn IME");
+        SdlImeLog.i(TAG, "IME: re-hide to suppress stubborn IME");
         forceHideIme();
     }
 }

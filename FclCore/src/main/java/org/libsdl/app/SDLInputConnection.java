@@ -16,8 +16,12 @@ import android.widget.EditText;
 @Keep
 class SDLInputConnection extends BaseInputConnection
 {
+    private static final String TAG = "SDLInputConnection";
+
     protected EditText mEditText;
     protected String mCommittedText = "";
+    // updateText 里「有提交但无新增」的次数，用于区分「IME 没提交」与「提交了但被判定为重复」
+    private int mNoopCommitCount;
 
     SDLInputConnection(View targetView, boolean fullEditor) {
         super(targetView, fullEditor);
@@ -50,6 +54,12 @@ class SDLInputConnection extends BaseInputConnection
 //        }
 //
 //        return super.sendKeyEvent(event);
+        //输入法（软键盘）合成的可打印字符事件不代表游戏按键，
+        //转发为 SDL 按键事件会误触游戏绑定
+        if ((event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0 && event.isPrintingKey()) {
+            SdlImeLog.d(TAG, "sendKeyEvent: drop soft-keyboard printable keyCode=" + event.getKeyCode());
+            return true;
+        }
         if(KeyEvent.ACTION_DOWN == event.getAction()){
             SDLActivity.onNativeKeyDown(event.getKeyCode());
         } else SDLActivity.onNativeKeyUp(event.getKeyCode());
@@ -58,7 +68,11 @@ class SDLInputConnection extends BaseInputConnection
 
     @Override
     public boolean commitText(CharSequence text, int newCursorPosition) {
+        SdlImeLog.i(TAG, "commitText: len=" + (text == null ? -1 : text.length())
+                + " accepted=" + SdlImeController.isInputAccepted()
+                + " keyboardShown=" + SdlImeController.isKeyboardShown());
         if (!super.commitText(text, newCursorPosition)) {
+            SdlImeLog.w(TAG, "commitText: super rejected");
             return false;
         }
         updateText();
@@ -67,6 +81,7 @@ class SDLInputConnection extends BaseInputConnection
 
     @Override
     public boolean setComposingText(CharSequence text, int newCursorPosition) {
+        SdlImeLog.d(TAG, "setComposingText: len=" + (text == null ? -1 : text.length()));
         if (!super.setComposingText(text, newCursorPosition)) {
             return false;
         }
@@ -121,6 +136,8 @@ class SDLInputConnection extends BaseInputConnection
         if (matchLength < text.length()) {
             String pendingText = text.subSequence(matchLength, text.length()).toString();
             if (!SDLActivity.dispatchingKeyEvent()) {
+                //不为输入法提交的文本合成扫描码按键事件：文本经 nativeCommitText
+                //以 SDL_EVENT_TEXT_INPUT 进入游戏，合成按键只会误触游戏绑定
                 for (offset = 0; offset < pendingText.length(); ) {
                     int codePoint = pendingText.codePointAt(offset);
                     if (codePoint == '\n') {
@@ -128,14 +145,20 @@ class SDLInputConnection extends BaseInputConnection
                             return;
                         }
                     }
-                    /* Higher code points don't generate simulated scancodes */
-                    if (codePoint > 0 && codePoint < 128) {
-                        nativeGenerateScancodeForUnichar((char)codePoint);
-                    }
                     offset += Character.charCount(codePoint);
                 }
             }
+            SdlImeLog.i(TAG, "updateText: commit " + pendingText.length() + " char(s), first=U+"
+                    + Integer.toHexString(pendingText.codePointAt(0)).toUpperCase()
+                    + " returning=" + SDLActivity.dispatchingKeyEvent()
+                    + " accepted=" + SdlImeController.isInputAccepted());
             SDLInputConnection.nativeCommitText(pendingText, 0);
+        } else {
+            //IME 调了 commitText 但可编辑内容没有新增（组合输入未上屏 / 被判定为重复），
+            //这类情况不会产生任何 SDL 文本事件 —— 「键盘弹出但打不了字」的典型现场
+            mNoopCommitCount++;
+            SdlImeLog.d(TAG, "updateText: no pending text (count=" + mNoopCommitCount
+                    + ", editableLen=" + text.length() + ", committedLen=" + mCommittedText.length() + ")");
         }
         mCommittedText = text;
     }

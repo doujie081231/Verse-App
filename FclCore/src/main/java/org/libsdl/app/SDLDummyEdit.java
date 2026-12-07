@@ -16,8 +16,12 @@ import android.view.inputmethod.InputConnection;
  */
 public class SDLDummyEdit extends View implements View.OnKeyListener
 {
+    private static final String TAG = "SDLDummyEdit";
+
     InputConnection ic;
     int input_type;
+    // 通道关闭时 IME 仍把按键送来，逐条落盘会拖慢输入，按次数采样
+    private static int sRejectedKeyCount;
 
     SDLDummyEdit(Context context) {
         super(context);
@@ -39,6 +43,11 @@ public class SDLDummyEdit extends View implements View.OnKeyListener
     public boolean onKey(View v, int keyCode, KeyEvent event) {
         if (!SdlImeController.isInputAccepted()) {
             //文本输入通道关闭后，编辑文本的view不应再参与输入
+            sRejectedKeyCount++;
+            if (sRejectedKeyCount == 1 || sRejectedKeyCount % 50 == 0) {
+                SdlImeLog.w(TAG, "onKey: input channel closed, key dropped (keyCode=" + keyCode
+                        + ", dropped=" + sRejectedKeyCount + ")");
+            }
             SdlImeController.requestHide(SdlImeController.Source.BACK);
             return true;
         }
@@ -76,6 +85,9 @@ public class SDLDummyEdit extends View implements View.OnKeyListener
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI |
                               EditorInfo.IME_FLAG_NO_FULLSCREEN /* API 11 */;
 
+        //输入法正式建立连接到本编辑器：通道已打开但此后再无 commitText，说明是 IME 侧没上屏
+        SdlImeLog.i(TAG, "onCreateInputConnection: inputType=0x" + Integer.toHexString(input_type)
+                + " accepted=" + SdlImeController.isInputAccepted());
         return ic;
     }
 }
