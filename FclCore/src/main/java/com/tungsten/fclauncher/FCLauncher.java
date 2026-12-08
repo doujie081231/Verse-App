@@ -762,8 +762,22 @@ public class FCLauncher {
 
                 // launch api installer
                 launch(config, bridge, "API Installer");
-            } catch (IOException e) {
-                e.printStackTrace();
+            } catch (Throwable t) {
+                // 对齐 ZL2 JvmService.runJvm 的 runCatching{...}.onFailure{...}.getOrElse{1}：
+                // 任何失败都必须回报退出码。任务侧靠 UDP 报文决定「继续 / 回退 JRE / 失败」，
+                // 这里静默吞掉会让安装干等满 15 分钟超时（真机表现：「安装器无响应」）。
+                // 原先只 catch IOException 且仅 printStackTrace，dlopen 失败、
+                // UnsatisfiedLinkError、ExceptionInInitializerError 会让线程直接死掉，
+                // 一句退出码都发不出去。
+                t.printStackTrace();
+                try {
+                    log(bridge, "[ERROR] api installer launch failed: " + t + "\n");
+                } catch (Throwable ignored) {
+                }
+                try {
+                    bridge.onExit(-1);
+                } catch (Throwable ignored) {
+                }
             }
         });
 

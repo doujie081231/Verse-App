@@ -30,6 +30,7 @@ import com.tungsten.fcl.FCLApp;
 import com.tungsten.fcl.R;
 import com.tungsten.fclcore.download.ArtifactMalformedException;
 import com.tungsten.fclcore.download.DefaultDependencyManager;
+import com.tungsten.fclcore.download.ForgeLikeProcessorRunner;
 import com.tungsten.fclcore.download.ProcessService;
 import com.tungsten.fclcore.download.LibraryAnalyzer;
 import com.tungsten.fclcore.download.game.GameLibrariesTask;
@@ -191,72 +192,28 @@ public class ForgeNewInstallTask extends Task<Version> {
         LOG.info("Executing external processor " + processor.getJar().toString() + ", command line: " + new CommandBuilder().addAll(command));
         // 宿主适配：Verse 的主 Activity 不是 FCLApplication 的子类，改用 FCLApp 注入的应用上下文
         Context context = FCLApp.getAppContext();
-        ActivityManager activityManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
 
-        // 宿主适配：处理器可能被 AsyncTaskExecutor 并发调度，多个 SocketServer 监听同一
-        // UDP 端口时退出码报文只到达其中一个，另一个 latch 永久挂起。
-        // 持锁执行整个处理器（含 latch.await），复现 FCL 原版顺序执行语义。
-        synchronized (ProcessService.getProcessorLock()) {
-            // 等待上一个处理器进程退出（有界，最多 30 秒），保证 FCLauncher 单 JVM 语义。
-            long deadline = System.currentTimeMillis() + 30_000;
-            try {
-                while (System.currentTimeMillis() < deadline) {
-                    if (activityManager.getRunningAppProcesses().size() == 1) break;
-                    Thread.sleep(200);
-                }
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-            }
+        // 处理器执行的进程管理全部对齐 ZL2 的 GameJVMRunner（见 ForgeLikeProcessorRunner）：
+        // 残留 :jvm/:game 进程 15s 后强杀、先起接收端再拉起服务、15 分钟退出码上限、
+        // 服务启动 0.5s 指数退避重试、超时即停服务。原先本方法自己维护 SocketServer + latch，
+        // 接收端 bind 走主线程 Handler 且在拉起服务之后才 start，处理器 JVM 秒退时
+        // 退出码报文会丢在 bind 之前，只能干等超时。
+        int exitCode = ForgeLikeProcessorRunner.run(context, command, java, "Forge",
+                ForgeNewInstallTask::appendInstallerDiag);
 
-            int port = ProcessService.nextSocketPort();
-            CountDownLatch latch = new CountDownLatch(1);
-            SocketServer server = new SocketServer("127.0.0.1", port, (server1, msg) -> {
-                server1.setResult(msg);
-                server1.stop();
-                latch.countDown();
-            });
-            for (int i = 0; i < 5; i++) {
-                try {
-                    Intent service = new Intent(context, ProcessService.class);
-                    Bundle bundle = new Bundle();
-                    bundle.putStringArray("command", command.toArray(new String[0]));
-                    bundle.putInt("java", java);
-                    bundle.putInt("port", port);
-                    service.putExtras(bundle);
-                    context.startForegroundService(service);
-                } catch (Throwable e) {
-                    activityManager.getRunningAppProcesses().forEach(info -> {
-                        if (info.pid != android.os.Process.myPid()) {
-                            Process.killProcess(info.pid);
-                        }
-                    });
-                    if (i == 4) {
-                        throw e;
-                    }
-                    continue;
-                }
-                break;
-            }
-            server.start();
-            // 宿主适配（根因加固）：等待退出码必须有界，理由同 NeoForgeOldInstallTask。
-            if (!latch.await(4, TimeUnit.MINUTES)) {
-                appendInstallerDiag("FATAL: processor JVM no exit code in 4min, jre=" + java +
-                    ", cmd=" + new CommandBuilder().addAll(command).toString());
-                throw new IOException("Game processor JVM did not report exit code within 4 minutes（安装器无响应，详见 FCL/log/processor_summary.log）");
-            }
-            int exitCode = Integer.parseInt((String) server.getResult());
-            if (exitCode != 0) {
-                // FCL 原版以 JRE 8 跑 installertools，install_profile.json 里 outputs 的
-                // SHA-1 就是官方在 JDK 8 下生成的；换用更高版本 JVM 重新打包出的 jar
-                // 压缩字节不同，校验必然对不上（真机表现：Incorrect checksum (SHA-1)）。
-                // 因此起跳仍按 FCL 用 8，仅在真机 JRE8 不可用时依次回退 17、21。
-                if (java == 8) {
-                    runJVMProcess(processor, command, 17);
-                } else if (java == 17) {
-                    runJVMProcess(processor, command, 21);
-                } else {
-                    throw new IOException("Game processor exited abnormally with code " + exitCode);
-                }
+        if (exitCode != 0) {
+            // FCL 原版以 JRE 8 跑 installertools，install_profile.json 里 outputs 的
+            // SHA-1 就是官方在 JDK 8 下生成的；换用更高版本 JVM 重新打包出的 jar
+            // 压缩字节不同，校验必然对不上（真机表现：Incorrect checksum (SHA-1)）。
+            // 因此起跳仍按 FCL 用 8，仅在真机 JRE8 不可用时依次回退 17、21。
+            if (java == 8) {
+                runJVMProcess(processor, command, 17);
+            } else if (java == 17) {
+                runJVMProcess(processor, command, 21);
+            } else {
+                appendInstallerDiag("FATAL: exit=" + exitCode + " java=" + java
+                        + ", cmd=" + new CommandBuilder().addAll(command).toString());
+                throw new IOException("Game processor exited abnormally with code " + exitCode);
             }
         }
     }

@@ -28,6 +28,7 @@ import android.os.Process;
 import com.tungsten.fcl.FCLApp;
 import com.tungsten.fcl.R;
 import com.tungsten.fclcore.download.DefaultDependencyManager;
+import com.tungsten.fclcore.download.ForgeLikeProcessorRunner;
 import com.tungsten.fclcore.download.ProcessService;
 import com.tungsten.fclcore.download.LibraryAnalyzer;
 import com.tungsten.fclcore.download.UnsupportedInstallationException;
@@ -239,67 +240,38 @@ public final class OptiFineInstallTask extends Task<Version> {
     private void runJVMProcess(String[] command, int java) throws Exception {
         // 宿主适配：Verse 的主 Activity 不是 FCLApplication 的子类，改用 FCLApp 注入的应用上下文
         Context context = FCLApp.getAppContext();
-        ActivityManager activityManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
 
-        // 宿主适配：处理器可能被 AsyncTaskExecutor 并发调度，多个 SocketServer 监听同一
-        // UDP 端口时退出码报文只到达其中一个，另一个 latch 永久挂起。
-        // 持锁执行整个处理器（含 latch.await），复现 FCL 原版顺序执行语义。
-        synchronized (ProcessService.getProcessorLock()) {
-            // 等待上一个处理器进程退出（有界，最多 30 秒），保证 FCLauncher 单 JVM 语义。
-            long deadline = System.currentTimeMillis() + 30_000;
-            try {
-                while (System.currentTimeMillis() < deadline) {
-                    if (activityManager.getRunningAppProcesses().size() == 1) break;
-                    Thread.sleep(200);
-                }
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-            }
+        // 对齐 ZL2 GameJVMRunner（见 ForgeLikeProcessorRunner）：残留进程清场、先起接收端再拉起服务、
+        // 15 分钟退出码上限、服务启动 0.5s 指数退避、超时即停服务。
+        // 原先此处是无超时的 latch.await()，:jvm 服务一旦不回报退出码，安装永久挂起。
+        int exitCode = ForgeLikeProcessorRunner.run(context, Arrays.asList(command), java, "OptiFine",
+                OptiFineInstallTask::appendProcessorDiag);
 
-            int port = ProcessService.nextSocketPort();
-            CountDownLatch latch = new CountDownLatch(1);
-            SocketServer server = new SocketServer("127.0.0.1", port, (server1, msg) -> {
-                server1.setResult(msg);
-                server1.stop();
-                latch.countDown();
-            });
-            for (int i = 0; i < 5; i++) {
-                try {
-                    Intent service = new Intent(context, ProcessService.class);
-                    Bundle bundle = new Bundle();
-                    bundle.putStringArray("command", command);
-                    bundle.putInt("java", java);
-                    bundle.putInt("port", port);
-                    service.putExtras(bundle);
-                    context.startForegroundService(service);
-                } catch (Throwable e) {
-                    activityManager.getRunningAppProcesses().forEach(info -> {
-                        if (info.pid != android.os.Process.myPid()) {
-                            Process.killProcess(info.pid);
-                        }
-                    });
-                    if (i == 4) {
-                        throw e;
-                    }
-                    continue;
-                }
-                break;
+        if (exitCode != 0) {
+            // 宿主适配：OptiFine patcher 是 Java 17+ 字节码。
+            // aarch64 真机上 jre-8/JRE11 会直接 JIT 崩溃（Field too big for insn），
+            // 且 JNI 桥未实现 JDK25 符号，jre-25 不可用。
+            // 因此起跳 JRE 21（OptiFine patcher 在该版本上可运行），失败回退 17。
+            if (java == 21) {
+                appendProcessorDiag("exit=" + exitCode + " jre=21 -> retry 17");
+                runJVMProcess(command, 17);
+            } else {
+                appendProcessorDiag("FATAL: exit=" + exitCode + " java=" + java);
+                throw new IOException("OptiFine patcher failed, command: " + new CommandBuilder().addAll(Arrays.asList(command)));
             }
-            server.start();
-            latch.await();
-            int exitCode = Integer.parseInt((String) server.getResult());
-            if (exitCode != 0) {
-                // 宿主适配：OptiFine patcher 是 Java 17+ 字节码。
-                // aarch64 真机上 jre-8/JRE11 会直接 JIT 崩溃（Field too big for insn），
-                // 且 JNI 桥未实现 JDK25 符号，jre-25 不可用。
-                // 因此起跳 JRE 21（OptiFine patcher 在该版本上可运行），失败回退 17。
-                // 递归调用仍在持锁期间（监视器可重入）。
-                if (java == 21) {
-                    runJVMProcess(command, 17);
-                } else {
-                    throw new IOException("OptiFine patcher failed, command: " + new CommandBuilder().addAll(Arrays.asList(command)));
-                }
+        }
+    }
+
+    /** 处理器诊断：追加到设备外部可读汇总文件（与 Forge/NeoForge 同一文件） */
+    private static void appendProcessorDiag(String line) {
+        try {
+            java.io.File dir = new java.io.File(android.os.Environment.getExternalStorageDirectory(), "FCL/log");
+            dir.mkdirs();
+            java.io.File f = new java.io.File(dir, "processor_summary.log");
+            try (java.io.FileWriter w = new java.io.FileWriter(f, true)) {
+                w.write("[" + java.time.Instant.now() + "] Opti " + line + "\n");
             }
+        } catch (Throwable ignored) {
         }
     }
 

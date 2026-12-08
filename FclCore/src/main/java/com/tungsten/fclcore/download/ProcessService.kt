@@ -105,23 +105,12 @@ class ProcessService : Service() {
         // 任务侧 latch.await() 永久挂起 → 加载器安装卡在 97% 不动也不报错。
         val jreRoot: File = resolveJreRoot(this, java, jre)
         // 诊断汇总：每次处理器执行把命令/退出码/异常追加到外部可读汇总文件
-        val diagFile = File(
-            Environment.getExternalStorageDirectory(),
-            "FCL/log/processor_summary.log"
-        )
-        fun appendDiag(line: String) {
-            try {
-                diagFile.parentFile?.mkdirs()
-                FileUtils.writeTextWithAppendMode(diagFile, line + "\n")
-            } catch (_: Throwable) {
-            }
-        }
-        appendDiag("== resolve jre=$jre java=$java resolved=${jreRoot.absolutePath} exists=${jreRoot.exists()}")
+        appendSummary("== resolve jre=$jre java=$java resolved=${jreRoot.absolutePath} exists=${jreRoot.exists()}")
         // 找不到任何可用 JRE：直接回报 -1 让任务侧的运行时梯子立即跳过，
         // 绝不进入 FCLauncher 兜底 —— 以前兜底用不存在的 javaHome 启动，
         // native 挂死且无退出码，任务侧 latch 永久等待（97% 卡死的根因路径）
         if (!File(jreRoot, "bin/java").isFile) {
-            appendDiag("!! jre not found: $jre (candidates scanned), send -1")
+            appendSummary("!! jre not found: $jre (candidates scanned), send -1")
             sendCode(-1)
             return START_NOT_STICKY
         }
@@ -142,7 +131,7 @@ class ProcessService : Service() {
         val javaExec = File(jreRoot, "bin/java")
         val jreLib = File(File(jreRoot, "lib"), "libjli.so")
         if (!canExecFromAppData) {
-            appendDiag("== exec skipped: SDK ${Build.VERSION.SDK_INT} >= 29 (W^X), using in-process JVM")
+            appendSummary("== exec skipped: SDK ${Build.VERSION.SDK_INT} >= 29 (W^X), using in-process JVM")
         }
         if (canExecFromAppData && javaExec.isFile && (jreLib.isFile || jreLib.exists())) {
             try {
@@ -159,7 +148,7 @@ class ProcessService : Service() {
                     "FCL/log/processor_${System.currentTimeMillis()}.log"
                 )
                 logFile.parentFile?.mkdirs()
-                appendDiag("== exec path: java=$java jre=$jre cmd=${fullCommand.joinToString(" ")}")
+                appendSummary("== exec path: java=$java jre=$jre cmd=${fullCommand.joinToString(" ")}")
                 val proc = ProcessBuilder(
                     listOf(javaExec.absolutePath) + fullCommand.toList()
                 )
@@ -167,15 +156,15 @@ class ProcessService : Service() {
                     .redirectOutput(logFile)
                     .start()
                 val exit = proc.waitFor()
-                appendDiag("   exit=$exit log=${logFile.absolutePath}")
+                appendSummary("   exit=$exit log=${logFile.absolutePath}")
                 sendCode(exit)
                 return START_NOT_STICKY
             } catch (e: Throwable) {
                 Logging.LOG.log(Level.WARNING, "ProcessBuilder java 启动失败(" + e.javaClass.simpleName + ": " + e.message + ")，回退 FCLauncher")
-                appendDiag("!! exec failed: " + e.javaClass.simpleName + ": " + e.message)
+                appendSummary("!! exec failed: " + e.javaClass.simpleName + ": " + e.message)
             }
         } else {
-            appendDiag("!! exec skipped: javaExec=$javaExec exists=${javaExec.isFile}, jreLib=$jreLib exists=${jreLib.exists()}")
+            appendSummary("!! exec skipped: javaExec=$javaExec exists=${javaExec.isFile}, jreLib=$jreLib exists=${jreLib.exists()}")
         }
         val config = FCLConfig(
             applicationContext,
@@ -234,7 +223,31 @@ class ProcessService : Service() {
         }
         val handler = Handler(Looper.getMainLooper())
         handler.postDelayed(1000) {
-            bridge.execute(null, callback)
+            try {
+                bridge.execute(null, callback)
+            } catch (t: Throwable) {
+                // 对齐 ZL2 JvmService.runJvm：runCatching 包住整个启动过程，
+                // 失败也必须回报退出码（getOrElse { 1 }）。bridge.execute 会加载
+                // libfcl、初始化 native 桥、向 native 注册 FCLBridge，任一步抛 Error
+                // 都会让这个 Runnable 直接结束；不补发退出码的话，任务侧只能干等
+                // 15 分钟超时（真机表现：「安装器无响应」）。补发 -1 后上层会立刻
+                // 走 JRE 17 / 21 回退，并在 processor_summary.log 留下现场。
+                appendSummary("!! execute failed: ${t.javaClass.name}: ${t.message}")
+                try {
+                    callback.onExit(-1)
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+    }
+
+    /** 处理器诊断：追加到设备外部可读汇总文件（用户在无 adb 时可直接取回发回分析） */
+    private fun appendSummary(line: String) {
+        try {
+            val f = File(Environment.getExternalStorageDirectory(), "FCL/log/processor_summary.log")
+            f.parentFile?.mkdirs()
+            FileUtils.writeTextWithAppendMode(f, line + "\n")
+        } catch (_: Throwable) {
         }
     }
 
