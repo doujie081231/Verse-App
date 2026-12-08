@@ -171,7 +171,8 @@ public final class OptiFineInstallTask extends Task<Version> {
                         dest.toString(),
                         optiFineLibraryPath.toString()
                 };
-                runJVMProcess(command, 21);
+                // 起跳 JRE 对齐 ZL2 的 Install.OptiFine.kt（jre = Jre.JRE_8）
+                runJVMProcess(command, 8);
             } else {
                 FileUtils.copyFile(dest, optiFineLibraryPath);
             }
@@ -248,13 +249,18 @@ public final class OptiFineInstallTask extends Task<Version> {
                 OptiFineInstallTask::appendProcessorDiag);
 
         if (exitCode != 0) {
-            // 宿主适配：OptiFine patcher 是 Java 17+ 字节码。
-            // aarch64 真机上 jre-8/JRE11 会直接 JIT 崩溃（Field too big for insn），
-            // 且 JNI 桥未实现 JDK25 符号，jre-25 不可用。
-            // 因此起跳 JRE 21（OptiFine patcher 在该版本上可运行），失败回退 17。
-            if (java == 21) {
-                appendProcessorDiag("exit=" + exitCode + " jre=21 -> retry 17");
+            // 回退链对齐 ZL2：Install.OptiFine.kt 同样 `jre = Jre.JRE_8`，
+            // 由 runJvmRetryRuntimes 按 8 -> 17 -> 21 递进。
+            // 此前从 21 起跳是本项目自行推断（担心 patcher 是 Java 17+ 字节码），
+            // 与 ZL2 的实际选择相反；真机日志显示 jre-21 的 dlopen 阶段会无输出卡死，
+            // 而 jre-8 的进程内 JVM 路径能正常回报退出码。
+            // 不使用 25/26：JNI 桥未实现 JDK25 新增符号，处理器无法初始化。
+            if (java == 8) {
+                appendProcessorDiag("exit=" + exitCode + " jre=8 -> retry 17");
                 runJVMProcess(command, 17);
+            } else if (java == 17) {
+                appendProcessorDiag("exit=" + exitCode + " jre=17 -> retry 21");
+                runJVMProcess(command, 21);
             } else {
                 appendProcessorDiag("FATAL: exit=" + exitCode + " java=" + java);
                 throw new IOException("OptiFine patcher failed, command: " + new CommandBuilder().addAll(Arrays.asList(command)));

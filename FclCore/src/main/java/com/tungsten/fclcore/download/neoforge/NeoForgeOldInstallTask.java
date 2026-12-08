@@ -169,7 +169,14 @@ public class NeoForgeOldInstallTask extends Task<Version> {
 
             command.addAll(args);
 
-            runJVMProcess(processor, command, 21);
+            // 起跳 JRE 对齐 ZL2：Install.ForgeLike.kt 对 Forge/NeoForge 一律
+            // `jre = Jre.JRE_8`，失败后 runJvmRetryRuntimes 按 8 -> 17 -> 21 回退。
+            // 不再从 21 起跳：1.21.1 真机日志里 jre-21 两次都停在
+            //   ==================== DLOPEN ====================
+            // 之后一个字都没有（setUpJavaRuntime 的 dlopen 未返回），而同机 jre-8
+            // 的进程内 JVM 路径是 [fcl path] exit=0。installertools 2.1.2 的字节码
+            // 目标就是 Java 8，用 8 起跳与 ZL2 的实际选择一致。
+            runJVMProcess(processor, command, 8);
 
             for (Map.Entry<String, String> entry : outputs.entrySet()) {
                 Path artifact = Paths.get(entry.getKey());
@@ -203,13 +210,18 @@ public class NeoForgeOldInstallTask extends Task<Version> {
                 NeoForgeOldInstallTask::appendProcessorDiag);
 
         if (exitCode != 0) {
-            // 宿主适配：NeoForge 处理器（installertools/jarsplitter）是 Java 17+ 字节码。
-            // 起跳 JRE 21（已在真机产出全部处理器产物），失败回退 17。
-            // 不使用 25：FCL 原版 FCLauncher 的 JNI 桥未实现 JDK25 新增符号
+            // 回退链对齐 ZL2 的 runJvmRetryRuntimes：JRE_8 -> JRE_17 -> JRE_21。
+            // 真机日志证据（1.21.1 NeoForge，Android 10 / V2057A）：
+            //   jre=21 起跳 -> 处理器 4 分钟无退出码，latest_api_installer.log 停在 DLOPEN；
+            //   jre=8  起跳 -> [fcl path] exit=0（同一套 in-process 通道）。
+            // 不使用 25/26：FCL 的 JNI 桥未实现 JDK25 新增符号
             // （JVM_IsStaticallyLinked / JVM_SleepNanos），jre-25 处理器无法初始化。
-            if (java == 21) {
-                appendProcessorDiag("exit=" + exitCode + " jre=21 -> retry 17, cmd=" + new CommandBuilder().addAll(command).toString());
+            if (java == 8) {
+                appendProcessorDiag("exit=" + exitCode + " jre=8 -> retry 17, cmd=" + new CommandBuilder().addAll(command).toString());
                 runJVMProcess(processor, command, 17);
+            } else if (java == 17) {
+                appendProcessorDiag("exit=" + exitCode + " jre=17 -> retry 21, cmd=" + new CommandBuilder().addAll(command).toString());
+                runJVMProcess(processor, command, 21);
             } else {
                 appendProcessorDiag("FATAL: exit=" + exitCode + " java=" + java + ", cmd=" + new CommandBuilder().addAll(command).toString());
                 throw new IOException("Game processor exited abnormally with code " + exitCode);

@@ -52,6 +52,53 @@ public class FCLauncher {
         log(bridge, "==================== " + task + " ====================");
     }
 
+    /**
+     * 逐个 dlopen 并记录结果。
+     *
+     * 真机反馈（1.21.1 NeoForge / Android 10 / jre-21）的 latest_api_installer.log
+     * 停在 "==================== DLOPEN ====================" 之后一个字都没有，
+     * 既看不出是哪一个库卡住，也无法区分「dlopen 阻塞」与「:jvm 进程崩溃」。
+     * 这里把每次 dlopen 的 路径 / 是否存在 / 返回句柄 / 耗时 同时写进
+     * latest_api_installer.log（用户随手导出）和 processor_summary.log
+     * （进程崩溃后仍留在磁盘上）。
+     */
+    private static long dlopenChecked(FCLBridge bridge, String path) {
+        File file = new File(path);
+        boolean exists = file.isFile();
+        long start = System.currentTimeMillis();
+        long handle = 0L;
+        String error = null;
+        try {
+            handle = bridge.dlopen(path);
+        } catch (Throwable t) {
+            error = t.getClass().getSimpleName() + ": " + t.getMessage();
+        }
+        long cost = System.currentTimeMillis() - start;
+        String line = "[dlopen] " + (exists ? "" : "MISSING ") + path
+                + " -> 0x" + Long.toHexString(handle) + " (" + cost + "ms)"
+                + (error == null ? "" : " EX " + error);
+        try {
+            log(bridge, line);
+        } catch (Throwable ignored) {
+        }
+        appendProcessorDiag(line);
+        return handle;
+    }
+
+    /** 处理器诊断：与 ProcessService 同一份外部可读汇总，进程崩溃后仍可取回 */
+    private static void appendProcessorDiag(String line) {
+        File f = new File(android.os.Environment.getExternalStorageDirectory(), "FCL/log/processor_summary.log");
+        try {
+            File parent = f.getParentFile();
+            if (parent != null) parent.mkdirs();
+            try (FileWriter w = new FileWriter(f, true)) {
+                w.write(line + "\n");
+                w.flush();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void logStartInfo(FCLConfig config, FCLBridge bridge, String task) {
         printTaskTitle(bridge, "Start " + task);
         log(bridge, "Renderer: " + bridge.getRenderer());
@@ -565,19 +612,33 @@ public class FCLauncher {
             javaLibDir = config.getJavaPath() + "/jre" + getJavaLibDir(config.getJavaPath());
         String jvmLibDir = javaLibDir + getJvmLibDir(config.getJavaPath());
         // dlopen jre
-        bridge.dlopen(jliLibDir + "/libjli.so");
-        bridge.dlopen(jvmLibDir + "/libjvm.so");
-        bridge.dlopen(javaLibDir + "/libfreetype.so");
-        bridge.dlopen(javaLibDir + "/libverify.so");
-        bridge.dlopen(javaLibDir + "/libjava.so");
-        bridge.dlopen(javaLibDir + "/libnet.so");
-        bridge.dlopen(javaLibDir + "/libnio.so");
-        bridge.dlopen(javaLibDir + "/libawt.so");
-        bridge.dlopen(javaLibDir + "/libawt_headless.so");
-        bridge.dlopen(javaLibDir + "/libfontmanager.so");
-        for (File file : locateLibs(new File(config.getJavaPath()))) {
-            bridge.dlopen(file.getAbsolutePath());
+        // jli / libjvm 是 JVM 能够创建的前提：返回 0 说明这个 JRE 在这台机器上根本
+        // 加载不起来（缺少依赖、架构不符、文件损坏）。以前继续往下走，
+        // 会在 CreateJavaVM 里以更晦涩的方式失败甚至直接崩掉 :jvm；
+        // 现在立刻抛异常，由上层回报 -1 触发 JRE 回退，并在日志里留下明确原因。
+        long jliHandle = dlopenChecked(bridge, jliLibDir + "/libjli.so");
+        long jvmHandle = dlopenChecked(bridge, jvmLibDir + "/libjvm.so");
+        if (jvmHandle == 0L) {
+            appendProcessorDiag("FATAL: libjvm.so dlopen failed, java=" + config.getJavaPath());
+            throw new IOException("Failed to load libjvm.so from " + jvmLibDir
+                    + " (jli handle=0x" + Long.toHexString(jliHandle) + ")");
         }
+        dlopenChecked(bridge, javaLibDir + "/libfreetype.so");
+        dlopenChecked(bridge, javaLibDir + "/libverify.so");
+        dlopenChecked(bridge, javaLibDir + "/libjava.so");
+        dlopenChecked(bridge, javaLibDir + "/libnet.so");
+        dlopenChecked(bridge, javaLibDir + "/libnio.so");
+        dlopenChecked(bridge, javaLibDir + "/libawt.so");
+        dlopenChecked(bridge, javaLibDir + "/libawt_headless.so");
+        dlopenChecked(bridge, javaLibDir + "/libfontmanager.so");
+        List<File> located = locateLibs(new File(config.getJavaPath()));
+        for (File file : located) {
+            dlopenChecked(bridge, file.getAbsolutePath());
+        }
+        // 显式收尾标记：下一次日志里看到这一行就说明 dlopen 阶段完整通过，
+        // 断点会落在 JVM 创建/执行阶段；看不到就知道卡在上面最后一个 [dlopen] 行。
+        log(bridge, "JRE libraries loaded: " + (10 + located.size()) + " entries, java=" + config.getJavaPath());
+        appendProcessorDiag("== dlopen stage done: " + (10 + located.size()) + " entries, java=" + config.getJavaPath());
     }
 
     public static ArrayList<File> locateLibs(File path) {
