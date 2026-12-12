@@ -1,0 +1,12 @@
+{
+  "id": "demo.watchdog",
+  "name": "启动看门狗",
+  "version": "1.0.0",
+  "author": "VerseApp",
+  "description": "无界面的脚本插件示例：启动前记录目标实例的加载器与模组数，游戏退出后扫一遍日志里的异常行，结果写进插件自己的数据抽屉。用来演示 kind: script + hooks 的最小写法。",
+  "kind": "script",
+  "script": "main.js",
+  "hooks": ["onLaunchBefore", "onLaunchAfter"],
+  "minAppVersion": "1.6.24",
+  "permissions": ["instances", "logs"]
+}

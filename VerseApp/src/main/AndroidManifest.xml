@@ -183,6 +183,15 @@
             android:exported="false"
             android:theme="@style/Theme.VerseExplorer" />
 
+        <!-- 插件页面容器：页面插件（zip 里的 html）在这里跑，WebView 关掉了文件访问，
+             只能读到 https://plugin.local/<插件 id>/ 映射的自身目录 -->
+        <activity
+            android:name=".plugin.PluginPageActivity"
+            android:exported="false"
+            android:theme="@style/Theme.VerseExplorer"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|navigation|uiMode|locale|layoutDirection"
+            android:screenOrientation="sensorLandscape"
+            android:hardwareAccelerated="true" />
         <!-- 内置文件管理页（已安装版本 → 文件夹入口）：游戏目录在 Android/data 下，
              第三方文件管理器读不到，只能在应用内浏览与增删改 -->
         <activity

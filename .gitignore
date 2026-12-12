@@ -70,6 +70,9 @@ VersePC/
 /HANDOFF-*.md
 
 # --- local media / diagnosis projects (not app source) ---
+/.nettest/
+/browse/
+/远程传输/
 /.verify/
 /promo-video/
 /video/

@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>种子地图</title>
+<style>
+  :root {
+    --bg: #F2F2F2;
+    --surface: #FFFFFF;
+    --line: #E0E0E0;
+    --text: #1A1A1A;
+    --muted: #6B6B6B;
+    --accent: #1A1A1A;
+    --on-accent: #FFFFFF;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Noto Sans SC", "PingFang SC", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  #app { display: flex; flex-direction: column; height: 100%; }
+
+  .bar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 12px; background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+  .bar input[type=text] {
+    flex: 1; min-width: 0;
+    padding: 9px 12px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg);
+    color: var(--text); font-size: 13px; outline: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .bar input[type=text]:focus { border-color: var(--text); }
+  button {
+    border: none; border-radius: 8px; cursor: pointer;
+    font-size: 13px; padding: 9px 14px; font-weight: 600;
+    background: var(--accent); color: var(--on-accent);
+    white-space: nowrap;
+  }
+  button.ghost {
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--line);
+  }
+  button:active { opacity: .7; }
+  button:disabled { opacity: .4; }
+
+  #stage { flex: 1; position: relative; overflow: hidden; touch-action: none; }
+  #map { display: block; width: 100%; height: 100%; cursor: grab; }
+  #map.dragging { cursor: grabbing; }
+
+  #hud {
+    position: absolute; left: 10px; bottom: 10px;
+    background: rgba(255,255,255,.92); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 10px; font-size: 11px;
+    line-height: 1.5; color: var(--muted);
+    font-variant-numeric: tabular-nums; pointer-events: none;
+    max-width: calc(100% - 20px);
+  }
+  #hud b { color: var(--text); font-weight: 600; }
+
+  #tip {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    background: rgba(26,26,26,.86); color: #fff; font-size: 11px;
+    padding: 5px 10px; border-radius: 6px; opacity: 0;
+    transition: opacity .25s; pointer-events: none; white-space: nowrap;
+  }
+  #tip.show { opacity: 1; }
+
+  .tools {
+    display: flex; gap: 6px; padding: 10px 12px;
+    background: var(--surface); border-top: 1px solid var(--line);
+    overflow-x: auto; scrollbar-width: none;
+  }
+  .tools::-webkit-scrollbar { display: none; }
+
+  #legend {
+    position: absolute; right: 10px; top: 10px;
+    background: rgba(255,255,255,.92); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 9px; font-size: 10px;
+    line-height: 1.7; color: var(--text); pointer-events: none;
+  }
+  #legend i {
+    display: inline-block; width: 9px; height: 9px;
+    border-radius: 2px; margin-right: 5px; vertical-align: -1px;
+  }
+  #busy {
+    position: absolute; inset: 0; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(242,242,242,.75); font-size: 12px; color: var(--muted);
+  }
+  #busy.on { display: flex; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="bar">
+    <input id="seed" type="text" inputmode="text" placeholder="输入种子（数字或文字）" value="1234567890">
+    <button id="go">生成</button>
+  </div>
+
+  <div id="stage">
+    <canvas id="map"></canvas>
+    <div id="legend"></div>
+    <div id="hud">拖动平移 · 双指缩放 · 点按查坐标</div>
+    <div id="tip"></div>
+    <div id="busy">正在计算…</div>
+  </div>
+
+  <div class="tools">
+    <button class="ghost" id="zoomIn">放大</button>
+    <button class="ghost" id="zoomOut">缩小</button>
+    <button class="ghost" id="reset">复位</button>
+    <button class="ghost" id="export">导出 PNG</button>
+    <button class="ghost" id="share">分享</button>
+    <button class="ghost" id="copySeed">复制种子</button>
+    <button class="ghost" id="fullscreen">全屏</button>
+  </div>
+</div>
+
+<script>
+/* ==========================================================================
+   种子地图示例插件
+   --------------------------------------------------------------------------
+   这个文件演示的是「能力」，不是「算法精度」：
+   · 用 Web Worker 在后台算地形，主线程只负责画，缩放拖拽不卡
+   · Canvas 逐像素渲染，支持平移/缩放/取点
+   · 导出走 verse.saveFileAsync（系统「保存到…」）
+   · 分享走 verse.shareAsync（系统分享面板）
+   群系判定用的是多层值噪声，只是为了让画面有地形感 —— 真实项目请换成
+   cubiomes 编译的 wasm，宿主已经放开了 WebAssembly（CSP 里有 wasm-unsafe-eval）。
+   ========================================================================== */
+
+const verse = window.verse || {};
+const $ = (id) => document.getElementById(id);
+
+/* ------------------------------------------------------------------
+ * 异步桥接封装。
+ * @JavascriptInterface 只能传基本类型，所以宿主收的是 callbackId + JSON 字符串，
+ * 完成后回调 window.__verseCb[callbackId](ok, payloadJson)。这里包成 Promise，
+ * 下面就能用普通 await —— 不是宿主接口复杂，是跨语言边界只能这么过。
+ * ------------------------------------------------------------------ */
+let bridgeSeq = 0;
+function callBridge(method, payload) {
+  return new Promise((resolve, reject) => {
+    const id = 'cb' + (++bridgeSeq);
+    window.__verseCb = window.__verseCb || {};
+    window.__verseCb[id] = (ok, payloadJson) => {
+      delete window.__verseCb[id];
+      let data = {};
+      try { data = JSON.parse(payloadJson || '{}'); } catch (e) { data = { raw: payloadJson }; }
+      if (ok && !data.error) resolve(data); else reject(new Error(data.error || '宿主返回失败'));
+    };
+    verse[method](id, JSON.stringify(payload || {}));
+  });
+}
+
+const SIZE = 256;          // 逻辑分辨率：256 × 256 格
+const BLOCK_PER_CELL = 4;  // 每格代表 4 个方块 → 覆盖 1024 × 1024 方块
+
+const BIOMES = [
+  { id: 'ocean',    name: '海洋',   color: '#2E5A8A' },
+  { id: 'beach',    name: '沙滩',   color: '#D9CB8C' },
+  { id: 'plains',   name: '平原',   color: '#7CB342' },
+  { id: 'forest',   name: '森林',   color: '#2E7D32' },
+  { id: 'swamp',    name: '沼泽',   color: '#4E6B4A' },
+  { id: 'desert',   name: '沙漠',   color: '#E0C068' },
+  { id: 'snow',     name: '雪原',   color: '#E8EEF2' },
+  { id: 'mountain', name: '山地',   color: '#8A8A8A' }
+];
+const BIOME_BY_ID = Object.fromEntries(BIOMES.map(b => [b.id, b]));
+
+$('legend').innerHTML = BIOMES.map(b =>
+  `<div><i style="background:${b.color}"></i>${b.name}</div>`
+).join('');
+
+/* ---------------------------------------------------------------- 计算线程 */
+
+const workerSrc = `
+  const SIZE = ${SIZE};
+  const BLOCK_PER_CELL = ${BLOCK_PER_CELL};
+  const BIOMES = ${JSON.stringify(BIOMES.map(b => ({ id: b.id, color: b.color })))};
+
+  // 字符串种子先折成 32 位整数，保证同一串文字得到同一张图
+  function hashSeed(str) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+
+  function rand2(ix, iz, seed) {
+    let h = seed ^ Math.imul(ix, 374761393) ^ Math.imul(iz, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function smooth(t) { return t * t * (3 - 2 * t); }
+
+  // 值噪声：在整数格点上取随机值，格内做平滑插值
+  function valueNoise(x, z, seed) {
+    const ix = Math.floor(x), iz = Math.floor(z);
+    const fx = smooth(x - ix), fz = smooth(z - iz);
+    const a = rand2(ix, iz, seed);
+    const b = rand2(ix + 1, iz, seed);
+    const c = rand2(ix, iz + 1, seed);
+    const d = rand2(ix + 1, iz + 1, seed);
+    return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz;
+  }
+
+  // 多层叠加：低频给大陆轮廓，高频给细节
+  function fbm(x, z, seed, baseScale, octaves) {
+    let sum = 0, amp = 1, norm = 0, scale = baseScale;
+    for (let o = 0; o < octaves; o++) {
+      sum += valueNoise(x / scale, z / scale, seed + o * 1013) * amp;
+      norm += amp;
+      amp *= 0.5;
+      scale *= 0.5;
+    }
+    return sum / norm;
+  }
+
+  function classify(continent, temp, humid) {
+    if (continent < 0.34) return 'ocean';
+    if (continent < 0.38) return 'beach';
+    if (temp > 0.68 && humid < 0.42) return 'desert';
+    if (temp < 0.30) return 'snow';
+    if (continent > 0.74) return 'mountain';
+    if (humid > 0.66) return 'swamp';
+    if (humid > 0.50) return 'forest';
+    return 'plains';
+  }
+
+  self.onmessage = (e) => {
+    const { seedText } = e.data;
+    const seed = hashSeed(seedText);
+    const pixels = new Uint8ClampedArray(SIZE * SIZE * 4);
+    const biomes = new Uint8Array(SIZE * SIZE);
+    const colorOf = {};
+    for (const b of BIOMES) {
+      const hex = b.color.replace('#', '');
+      colorOf[b.id] = [
+        parseInt(hex.slice(0, 2), 16),
+        parseInt(hex.slice(2, 4), 16),
+        parseInt(hex.slice(4, 6), 16)
+      ];
+    }
+    const order = BIOMES.map(b => b.id);
+
+    for (let z = 0; z < SIZE; z++) {
+      for (let x = 0; x < SIZE; x++) {
+        const wx = x * BLOCK_PER_CELL;
+        const wz = z * BLOCK_PER_CELL;
+        const continent = fbm(wx, wz, seed, 220, 4);
+        const temp = fbm(wx, wz, seed + 7717, 420, 3);
+        const humid = fbm(wx, wz, seed + 3313, 320, 3);
+        const id = classify(continent, temp, humid);
+        const idx = z * SIZE + x;
+        biomes[idx] = order.indexOf(id);
+        const rgb = colorOf[id];
+        const p = idx * 4;
+        pixels[p] = rgb[0];
+        pixels[p + 1] = rgb[1];
+        pixels[p + 2] = rgb[2];
+        pixels[p + 3] = 255;
+      }
+      // 每算 16 行报一次进度，UI 才不会像卡死
+      if (z % 16 === 0) self.postMessage({ type: 'progress', value: z / SIZE });
+    }
+
+    self.postMessage(
+      { type: 'done', pixels: pixels.buffer, biomes: biomes.buffer },
+      [pixels.buffer, biomes.buffer]
+    );
+  };
+`;
+
+const workerUrl = URL.createObjectURL(new Blob([workerSrc], { type: 'text/javascript' }));
+let worker = null;
+
+/* ------------------------------------------------------------------ 画布 */
+
+const canvas = $('map');
+const ctx = canvas.getContext('2d');
+
+// 逻辑图像：先把计算结果放进离屏 canvas，再按缩放/平移画到屏幕上
+const off = document.createElement('canvas');
+off.width = SIZE;
+off.height = SIZE;
+const offCtx = off.getContext('2d');
+
+let biomeGrid = null;   // Uint8Array，用于取点查群系
+let zoom = 1;
+let offsetX = 0, offsetY = 0;
+let dragging = false, moved = false;
+let lastX = 0, lastY = 0;
+let pinchStart = 0, pinchZoom = 1;
+let currentSeed = '';
+
+function fitCanvas() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+
+function draw() {
+  const w = canvas.width / (window.devicePixelRatio || 1);
+  const h = canvas.height / (window.devicePixelRatio || 1);
+  ctx.clearRect(0, 0, w, h);
+  if (!off.width) return;
+
+  // 让 1 倍时整张图刚好铺满较短的一边
+  const base = Math.min(w, h);
+  const side = base * zoom;
+  ctx.imageSmoothingEnabled = zoom < 3;
+  ctx.drawImage(off, offsetX, offsetY, side, side);
+
+  // 视口外的部分填底色，避免看起来像地图被裁掉
+  ctx.strokeStyle = 'rgba(0,0,0,.08)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(offsetX + .5, offsetY + .5, side - 1, side - 1);
+}
+
+function resetView() {
+  const w = canvas.width / (window.devicePixelRatio || 1);
+  const h = canvas.height / (window.devicePixelRatio || 1);
+  const base = Math.min(w, h);
+  zoom = 1;
+  offsetX = (w - base) / 2;
+  offsetY = (h - base) / 2;
+  draw();
+}
+
+/* -------------------------------------------------------------- 交互事件 */
+
+canvas.addEventListener('pointerdown', (e) => {
+  dragging = true; moved = false;
+  lastX = e.clientX; lastY = e.clientY;
+  canvas.setPointerCapture(e.pointerId);
+  canvas.classList.add('dragging');
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!dragging) { return; }
+  const dx = e.clientX - lastX;
+  const dy = e.clientY - lastY;
+  if (Math.abs(dx) > 2 || Math.abs(dy) > 2) moved = true;
+  lastX = e.clientX; lastY = e.clientY;
+  offsetX += dx; offsetY += dy;
+  // 不允许把地图整个拖出视野
+  clampOffset();
+  draw();
+});
+
+canvas.addEventListener('pointerup', (e) => {
+  dragging = false;
+  canvas.classList.remove('dragging');
+  if (!moved) probe(e.clientX, e.clientY);
+});
+
+canvas.addEventListener('pointercancel', () => {
+  dragging = false;
+  canvas.classList.remove('dragging');
+});
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  applyZoom(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX, e.clientY);
+}, { passive: false });
+
+// 双指缩放
+canvas.addEventListener('touchstart', (e) => {
+  if (e.touches.length === 2) {
+    pinchStart = dist(e.touches[0], e.touches[1]);
+    pinchZoom = zoom;
+  }
+}, { passive: true });
+
+canvas.addEventListener('touchmove', (e) => {
+  if (e.touches.length === 2 && pinchStart > 0) {
+    e.preventDefault();
+    const ratio = dist(e.touches[0], e.touches[1]) / pinchStart;
+    zoom = Math.min(12, Math.max(0.6, pinchZoom * ratio));
+    clampOffset();
+    draw();
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchend', () => { pinchStart = 0; }, { passive: true });
+
+function dist(a, b) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
+
+function applyZoom(factor, cx, cy) {
+  const before = zoom;
+  zoom = Math.min(12, Math.max(0.6, zoom * factor));
+  const ratio = zoom / before;
+  // 以光标为中心缩放：先把该点在图像里的相对位置保持不变
+  offsetX = cx - (cx - offsetX) * ratio;
+  offsetY = cy - (cy - offsetY) * ratio;
+  clampOffset();
+  draw();
+}
+
+function clampOffset() {
+  const w = canvas.width / (window.devicePixelRatio || 1);
+  const h = canvas.height / (window.devicePixelRatio || 1);
+  const side = Math.min(w, h) * zoom;
+  // 图比视口大时不让边缘露白；比视口小时居中
+  if (side <= w) offsetX = (w - side) / 2;
+  else offsetX = Math.min(0, Math.max(w - side, offsetX));
+  if (side <= h) offsetY = (h - side) / 2;
+  else offsetY = Math.min(0, Math.max(h - side, offsetY));
+}
+
+/** 点一下查这个点的坐标与群系 */
+function probe(clientX, clientY) {
+  if (!biomeGrid) return;
+  const rect = canvas.getBoundingClientRect();
+  const w = canvas.width / (window.devicePixelRatio || 1);
+  const h = canvas.height / (window.devicePixelRatio || 1);
+  const side = Math.min(w, h) * zoom;
+  const relX = (clientX - rect.left - offsetX) / side;
+  const relY = (clientY - rect.top - offsetY) / side;
+  if (relX < 0 || relX >= 1 || relY < 0 || relY >= 1) return;
+
+  const gx = Math.min(SIZE - 1, Math.floor(relX * SIZE));
+  const gz = Math.min(SIZE - 1, Math.floor(relY * SIZE));
+  const biome = BIOME_BY_ID[BIOMES[biomeGrid[gz * SIZE + gx]].id];
+  const bx = gx * BLOCK_PER_CELL;
+  const bz = gz * BLOCK_PER_CELL;
+
+  $('hud').innerHTML =
+    `X <b>${bx}</b> · Z <b>${bz}</b><br>` +
+    `群系 <b>${biome.name}</b> · 种子 <b>${escapeHtml(currentSeed)}</b>`;
+  if (verse.vibrate) verse.vibrate(12);
+}
+
+/* ------------------------------------------------------------------ 生成 */
+
+async function generate() {
+  const seedText = $('seed').value.trim() || '0';
+  currentSeed = seedText;
+  $('busy').classList.add('on');
+  $('go').disabled = true;
+
+  try {
+    const result = await new Promise((resolve, reject) => {
+      if (worker) worker.terminate();
+      worker = new Worker(workerUrl);
+      const timer = setTimeout(() => reject(new Error('计算超时')), 20000);
+      worker.onmessage = (ev) => {
+        const data = ev.data;
+        if (data.type === 'progress') {
+          $('busy').textContent = `正在计算… ${Math.round(data.value * 100)}%`;
+          return;
+        }
+        if (data.type === 'done') {
+          clearTimeout(timer);
+          resolve(data);
+        }
+      };
+      worker.onerror = (err) => {
+        clearTimeout(timer);
+        reject(new Error(err.message || 'Worker 出错'));
+      };
+      worker.postMessage({ seedText });
+    });
+
+    const pixels = new Uint8ClampedArray(result.pixels);
+    biomeGrid = new Uint8Array(result.biomes);
+    offCtx.putImageData(new ImageData(pixels, SIZE, SIZE), 0, 0);
+    resetView();
+    $('hud').innerHTML = `种子 <b>${escapeHtml(seedText)}</b> · 覆盖 ${SIZE * BLOCK_PER_CELL} × ${SIZE * BLOCK_PER_CELL} 方块`;
+  } catch (err) {
+    tip('生成失败：' + (err.message || err));
+  } finally {
+    $('busy').classList.remove('on');
+    $('busy').textContent = '正在计算…';
+    $('go').disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------ 导出 */
+
+/** 导出用：把逻辑图放大 2 倍画到离屏画布，保证分享出去不糊 */
+function renderExport(scale) {
+  const out = document.createElement('canvas');
+  out.width = SIZE * scale;
+  out.height = SIZE * scale;
+  const c = out.getContext('2d');
+  c.imageSmoothingEnabled = false;
+  c.drawImage(off, 0, 0, out.width, out.height);
+  // 右下角水印：告诉对方这张图是从哪来的
+  c.fillStyle = 'rgba(0,0,0,.55)';
+  c.fillRect(0, out.height - 34 * scale, out.width, 34 * scale);
+  c.fillStyle = '#fff';
+  c.font = `${13 * scale}px system-ui, sans-serif`;
+  c.fillText(`种子 ${currentSeed}`, 12 * scale, out.height - 12 * scale);
+  return out.toDataURL('image/png').split(',')[1];
+}
+
+$('export').onclick = async () => {
+  if (!off.width) return;
+  if (!verse.saveFileAsync) { tip('宿主不支持保存文件'); return; }
+  $('export').disabled = true;
+  try {
+    const res = await callBridge('saveFileAsync', {
+      fileName: `seedmap-${currentSeed}.png`,
+      mime: 'image/png',
+      base64: renderExport(2)
+    });
+    if (!res.cancelled) tip(`已保存 ${Math.round((res.bytes || 0) / 1024)} KB`);
+  } catch (err) {
+    tip(err.message || '保存失败');
+  } finally {
+    $('export').disabled = false;
+  }
+};
+
+$('share').onclick = async () => {
+  if (!off.width) return;
+  if (!verse.shareAsync) { tip('宿主不支持分享'); return; }
+  $('share').disabled = true;
+  try {
+    await callBridge('shareAsync', {
+      fileName: `seedmap-${currentSeed}.png`,
+      mime: 'image/png',
+      base64: renderExport(2),
+      text: `种子 ${currentSeed} 的生物群系地图`
+    });
+  } catch (err) {
+    tip(err.message || '分享失败');
+  } finally {
+    $('share').disabled = false;
+  }
+};
+
+$('copySeed').onclick = () => {
+  if (verse.copy && verse.copy(String(currentSeed))) tip('种子已复制');
+  else tip('复制失败（缺少 clipboard 权限）');
+};
+
+/* ------------------------------------------------------------------ 控件 */
+
+$('go').onclick = generate;
+$('zoomIn').onclick = () => applyZoom(1.4, canvas.clientWidth / 2, canvas.clientHeight / 2);
+$('zoomOut').onclick = () => applyZoom(1 / 1.4, canvas.clientWidth / 2, canvas.clientHeight / 2);
+$('reset').onclick = resetView;
+$('fullscreen').onclick = () => {
+  if (!verse.fullscreen) { tip('宿主不支持全屏'); return; }
+  fullscreenOn = !fullscreenOn;
+  verse.fullscreen(fullscreenOn);
+  $('fullscreen').textContent = fullscreenOn ? '退出全屏' : '全屏';
+  setTimeout(fitCanvas, 120);
+};
+
+let fullscreenOn = false;
+
+$('seed').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); generate(); }
+});
+
+let tipTimer = 0;
+function tip(text) {
+  const el = $('tip');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => el.classList.remove('show'), 1800);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
+/* ------------------------------------------------------------------ 启动 */
+
+window.addEventListener('resize', () => { fitCanvas(); });
+
+// 跟随宿主主题：宿主给的是 ARGB 十六进制，这里只需要判断深浅
+if (verse.theme) {
+  try {
+    const t = JSON.parse(verse.theme());
+    if (t && t.dark === false) {
+      document.documentElement.style.setProperty('--bg', '#F2F2F2');
+      document.documentElement.style.setProperty('--surface', '#FFFFFF');
+      document.documentElement.style.setProperty('--text', '#1A1A1A');
+      document.documentElement.style.setProperty('--muted', '#6B6B6B');
+      document.documentElement.style.setProperty('--accent', '#1A1A1A');
+      document.documentElement.style.setProperty('--on-accent', '#FFFFFF');
+      document.documentElement.style.setProperty('--line', '#E0E0E0');
+    } else if (t && t.dark === true) {
+      document.documentElement.style.setProperty('--bg', '#141414');
+      document.documentElement.style.setProperty('--surface', '#1D1D1D');
+      document.documentElement.style.setProperty('--text', '#F2F2F2');
+      document.documentElement.style.setProperty('--muted', '#9A9A9A');
+      document.documentElement.style.setProperty('--accent', '#F2F2F2');
+      document.documentElement.style.setProperty('--on-accent', '#141414');
+      document.documentElement.style.setProperty('--line', '#2C2C2C');
+    }
+  } catch (_) { /* 主题拿不到就用默认浅色 */ }
+}
+
+fitCanvas();
+generate();
+</script>
+</body>
+</html>

@@ -339,6 +339,14 @@ class VersionsViewModel(application: Application) : AndroidViewModel(application
                 versionManager.downloadVersion(version)
                 loadLocalVersions()
                 onComplete(true)
+                // 脚本插件 · onInstanceCreated：新实例已经落盘，此时改配置/记索引都来得及
+                runCatching {
+                    com.verse.explorer.app.plugin.PluginScriptRunner.runHook(
+                        getApplication(),
+                        com.verse.explorer.core.plugin.PluginHooks.INSTANCE_CREATED,
+                        version.id
+                    )
+                }
             } catch (e: Exception) {
                 onComplete(false)
             } finally {

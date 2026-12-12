@@ -24,8 +24,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.verse.explorer.app.data.AnnouncementRepository
 import com.verse.explorer.app.data.UpdateChecker
 import com.verse.explorer.app.data.VersePersonalization
+import com.verse.explorer.app.plugin.PluginContributions
+import com.verse.explorer.app.plugin.PluginSlot
+import com.verse.explorer.app.ui.components.AnnouncementDialog
 import com.verse.explorer.app.ui.components.ModpackImportFlow
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.UpdateDialog
@@ -66,8 +70,15 @@ internal data class NavItem(
     val icon: ImageVector,
     val label: String,
     val isSubmenuToggle: Boolean = false,
-    val submenuItems: List<Screen> = emptyList()
-)
+    val submenuItems: List<Screen> = emptyList(),
+    /**
+     * 非空表示这是插件贡献的入口：点了不是切 NavHost 路由，
+     * 而是打开插件的页面容器（独立页面，返回即回宿主）。
+     */
+    val plugin: PluginSlot? = null
+) {
+    val route: String get() = screen?.route.orEmpty()
+}
 
 // 顶部横向导航：下载并入「资源」，模组/整合包/材质包/光影改为资源中心的左侧分类，
 // 一级入口因此从 7 个收敛到 6 个，横向排开不至于挤满屏宽
@@ -123,6 +134,21 @@ fun MainScreen(
         return
     }
 
+    val context = LocalContext.current
+
+    // 插件贡献的界面入口。读的是已安装插件的清单 + 用户授予的权限；
+    // 安装/卸载后会自动重读（见 PluginContributions.invalidate）
+    val contributions = PluginContributions.rememberPluginContributions(context)
+    val navItems = remember(contributions) {
+        if (contributions.nav.isEmpty()) {
+            mainNavItems
+        } else {
+            mainNavItems + contributions.nav.map { slot ->
+                NavItem(icon = slot.icon, label = slot.title, plugin = slot)
+            }
+        }
+    }
+
     val showSidebar = currentRoute in allSidebarRoutes
 
     // 首次使用引导：锚点注册表挂在主页内容之上，遮罩画在导航栏与下载浮层之上
@@ -137,7 +163,6 @@ fun MainScreen(
 
     // 启动时自动检查更新（迁移 ZL2 checkOnAppStart）：
     // 1 小时限速，避免每次启动都请求；启动检查会跳过用户已忽略的版本
-    val context = LocalContext.current
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
         if (UpdateChecker.isWithinRateLimit(context, UpdateChecker.STARTUP_INTERVAL_MS)) {
@@ -175,6 +200,26 @@ fun MainScreen(
                         info.cloudDriveUrl ?: UpdateChecker.DEFAULT_CLOUD_DRIVE_URL
                     )
                 }
+            }
+        )
+    }
+
+    // 启动时拉一次公告（后台发布、24 小时内有效、确认过的不再弹）。
+    // 与版本检查相互独立：公告失败静默，不影响启动流程，也不和更新弹窗抢屏
+    // ——两者同时命中时，版本更新优先，公告等下次启动（更新更紧急）。
+    var notice by remember { mutableStateOf<AnnouncementRepository.Notice?>(null) }
+    LaunchedEffect(Unit) {
+        val pending = AnnouncementRepository.fetchPending(context) ?: return@LaunchedEffect
+        if (updateInfo != null) return@LaunchedEffect
+        notice = pending
+    }
+    notice?.let { n ->
+        AnnouncementDialog(
+            notice = n,
+            onConfirm = {
+                // 点「知道了」或按返回键都算看过：记账后同一条永不再弹
+                AnnouncementRepository.acknowledge(context, n.id)
+                notice = null
             }
         )
     }
@@ -294,9 +339,17 @@ fun MainScreen(
         // 顶部横向导航：固定右上角
         if (showSidebar) {
             TopNavBar(
-                items = mainNavItems,
+                items = navItems,
                 currentRoute = currentRoute,
-                onSelect = { screen -> navigateToTab(navController, screen.route) },
+                onSelect = { item ->
+                    val plugin = item.plugin
+                    if (plugin != null) {
+                        // 插件入口：打开独立页面容器，宿主路由保持不变
+                        plugin.open(context)
+                    } else {
+                        item.screen?.let { navigateToTab(navController, it.route) }
+                    }
+                },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()

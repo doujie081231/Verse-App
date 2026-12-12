@@ -1,0 +1,25 @@
+{
+  "id": "demo.seedmap",
+  "name": "种子地图",
+  "version": "1.1.0",
+  "author": "VerseApp",
+  "description": "输入种子生成生物群系地图，支持缩放、拖拽、查坐标、导出 PNG 与系统分享。演示画布渲染、Worker 计算、文件/分享桥接，以及 gameTabs 上下文（记住每个实例上次用的种子）。",
+  "minAppVersion": "1.6.24",
+  "permissions": ["files", "share", "clipboard", "device", "ui.gameTabs", "instances"],
+  "contributes": {
+    "nav": [
+      { "id": "map", "title": "种子地图", "icon": "globe", "page": "pages/map.html", "order": 40 }
+    ],
+    "resourceTabs": [
+      { "id": "seedmap", "title": "种子地图", "icon": "globe", "page": "pages/map.html", "order": 40 }
+    ],
+    "gameTabs": [
+      { "id": "map", "title": "种子地图", "icon": "map", "page": "pages/map.html", "order": 30 }
+    ]
+  },
+  "ui": {
+    "pages": [
+      { "id": "map", "title": "种子地图", "entry": "pages/map.html" }
+    ]
+  }
+}

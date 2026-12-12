@@ -108,6 +108,10 @@ fun VersionSettingsScreen(
     var javaOptions by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var controllerNames by remember { mutableStateOf<List<String>>(emptyList()) }
 
+    // 插件往这一页注入的页签（gameTabs 槽位）：装完插件即时出现，不用重启
+    val contributions = com.verse.explorer.app.plugin.PluginContributions
+        .rememberPluginContributions(context)
+
     // 版本概览相关状态
     var meta by remember(versionId) { mutableStateOf(VersionMetaRepository.get(context, versionId)) }
     var iconVersion by remember { mutableIntStateOf(0) }
@@ -247,6 +251,25 @@ fun VersionSettingsScreen(
                     .forEach { sub ->
                         SubPageRailItem(sub, page == sub) { page = sub }
                     }
+
+                // 插件页签：挂在最下面，和内置项用一条分割线隔开，
+                // 让用户一眼看出「这几项是装插件来的」
+                if (contributions.gameTabs.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        HorizontalDivider(modifier = Modifier.width(44.dp))
+                    }
+                    contributions.gameTabs.forEach { slot ->
+                        SubPageRailItem(
+                            label = slot.title,
+                            icon = slot.icon,
+                            selected = false,
+                            onClick = { slot.open(context, instanceId = versionId) }
+                        )
+                    }
+                }
             }
 
             // ══ 右侧内容 ══

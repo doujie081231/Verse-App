@@ -173,8 +173,15 @@ fun PcTabGroup(
     selectedIndex: Int,
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    /**
+     * 不跟随主题强调色：选中项用「前景色填充 + 底色文字」，也就是纯黑白灰。
+     * 用于明确要求黑白风格、且强调色只应该出现在少数地方的页面（如插件中心）。
+     */
+    monochrome: Boolean = false
 ) {
+    val selectedBg = if (monochrome) VerseColors.PcTextPrimary else VerseColors.PcAccent
+    val selectedFg = if (monochrome) VerseColors.PcBgPrimary else VerseColors.PcAccentText
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(8.dp),
@@ -185,7 +192,7 @@ fun PcTabGroup(
                 val isSelected = index == selectedIndex
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = if (isSelected) VerseColors.PcAccent else Color.Transparent,
+                    color = if (isSelected) selectedBg else Color.Transparent,
                     modifier = Modifier
                         .padding(end = 2.dp)
                         .clickable(
@@ -197,7 +204,7 @@ fun PcTabGroup(
                         text = label,
                         fontSize = if (compact) 12.sp else 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = if (isSelected) VerseColors.PcAccentText else VerseColors.PcTextSecondary,
+                        color = if (isSelected) selectedFg else VerseColors.PcTextSecondary,
                         modifier = Modifier.padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 4.dp else 6.dp)
                     )
                 }

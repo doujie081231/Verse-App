@@ -7,6 +7,15 @@
     <cache-path
         name="plugin_import"
         path="plugin_import/" />
+    <!-- 插件中心：从 GitHub Releases 下载的插件 APK，交给系统安装器 -->
+    <cache-path
+        name="plugin_download"
+        path="plugin_download/" />
+    <!-- 插件导出的文件（地图截图、种子列表等）：插件只能写这个目录，
+         再由 FileProvider 交给系统分享；不给它任意路径的写权限 -->
+    <cache-path
+        name="plugin_share"
+        path="plugin_share/" />
     <!-- 应用内更新的更新包：下载完成后交给系统安装器 -->
     <cache-path
         name="updates"

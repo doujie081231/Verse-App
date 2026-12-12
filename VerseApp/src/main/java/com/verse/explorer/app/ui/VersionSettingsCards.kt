@@ -95,6 +95,22 @@ internal fun SubPageRailItem(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    SubPageRailItem(label = page.label, icon = page.icon, selected = selected, onClick = onClick)
+}
+
+/**
+ * 同上，但不绑定 [ManagePage]。
+ *
+ * 插件注入的页签不是枚举里的固定项：装了几个插件、各叫什么，只有运行时才知道，
+ * 所以这里收「标签 + 图标」而不是枚举。
+ */
+@Composable
+internal fun SubPageRailItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
     val shape = MaterialTheme.shapes.large
     Column(
         modifier = Modifier
@@ -110,13 +126,13 @@ internal fun SubPageRailItem(
     ) {
         Icon(
             modifier = Modifier.size(22.dp),
-            imageVector = page.icon,
+            imageVector = icon,
             contentDescription = null,
             tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
             else MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            text = page.label,
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
             else MaterialTheme.colorScheme.onSurfaceVariant

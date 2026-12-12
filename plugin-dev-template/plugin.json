@@ -1,0 +1,25 @@
+{
+  "id": "demo.hello",
+  "name": "示例插件",
+  "version": "1.0.0",
+  "author": "VerseApp",
+  "description": "演示扩展点：往顶栏、资源中心、设置页各加一个入口，并演示宿主桥接能力。",
+  "permissions": ["ui.nav", "ui.tabs", "ui.settings", "network", "clipboard"],
+  "contributes": {
+    "nav": [
+      { "id": "home", "title": "示例", "icon": "star", "page": "pages/main.html", "order": 50 }
+    ],
+    "resourceTabs": [
+      { "id": "tools", "title": "示例工具", "icon": "bolt", "page": "pages/main.html", "order": 50 }
+    ],
+    "settings": [
+      { "id": "prefs", "title": "示例插件设置", "summary": "演示设置页注入与宿主能力", "icon": "settings", "page": "pages/settings.html", "order": 50 }
+    ]
+  },
+  "ui": {
+    "pages": [
+      { "id": "main", "title": "示例", "entry": "pages/main.html" },
+      { "id": "settings", "title": "设置", "entry": "pages/settings.html" }
+    ]
+  }
+}

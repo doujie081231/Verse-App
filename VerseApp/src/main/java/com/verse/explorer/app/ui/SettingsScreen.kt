@@ -1257,6 +1257,9 @@ fun SettingsScreen(navController: NavHostController) {
 
                 // 关于子页：通用（原"其他"页并入）+ 版本信息 + 致谢 + 开源协议
                 5 -> {
+                    // 插件注入的设置项 + 界面扩展总开关
+                    item { PluginSettingsCard() }
+
                     item {
                         PcCard(title = "通用") {
                             PcSwitchRow("调试模式", "启用额外的调试信息和日志", debugMode) { debugMode = it }

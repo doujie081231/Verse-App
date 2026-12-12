@@ -7,20 +7,31 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.verse.explorer.app.ui.AGREEMENT_VERSION
 import com.verse.explorer.app.ui.DisplayNotch
 import com.verse.explorer.app.ui.MainScreen
 import com.verse.explorer.app.ui.RuntimeSetupScreen
 import com.verse.explorer.app.ui.VerseLogger
 import com.verse.explorer.app.ui.components.RoseLoader
+import com.verse.explorer.app.ui.onboarding.AgreementScreen
+import com.verse.explorer.app.ui.onboarding.IntroScreen
 import com.verse.explorer.core.data.SettingsRepository
 import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.theme.VerseColors
@@ -30,6 +41,19 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val REQUEST_POST_NOTIFICATIONS = 0x5646
+
+        /**
+         * 引导事件版本：控制「开场动画 + 协议页」这两个整屏页面要不要重走一遍。
+         *
+         * 每次想让所有已安装用户再看一次这两页（例如改了动画、换了协议正文），
+         * 就把这个数字 +1。老用户升级时 SharedPreferences 里记录的还是旧值，
+         * 于是会像全新安装一样重新过一遍；同意后写入新值，之后不再打扰。
+         *
+         * 注意与 [com.verse.explorer.app.ui.AGREEMENT_VERSION] 的区别：
+         * 那个只控制主界面上的协议确认弹窗，管不到开场动画。
+         */
+        const val ONBOARDING_EVENT = 1
+        const val PREF_ONBOARDING_EVENT = "onboardingEvent"
     }
 
     val jreReady = mutableStateOf(false)
@@ -115,11 +139,32 @@ class MainActivity : ComponentActivity() {
         )
 
         val prefs = getSharedPreferences("launcher", MODE_PRIVATE)
-        eulaAgreed.value = prefs.getBoolean("isAgree", false)
+        val agreedBefore = prefs.getBoolean("isAgree", false)
+        // 覆盖安装的用户 prefs 是保留的，isAgree 仍是 true。这里再看「引导事件版本」：
+        // 记录值落后于当前值，说明本次事件的开场动画 + 协议页还没看过，要求重走一遍。
+        // 全新安装 agreedBefore=false，本来就会走引导，不受影响。
+        val onboardingPending = agreedBefore &&
+                prefs.getInt(PREF_ONBOARDING_EVENT, 0) < ONBOARDING_EVENT
+        eulaAgreed.value = agreedBefore && !onboardingPending
         permissionGranted.value = hasStoragePermission(this)
 
         if (eulaAgreed.value && permissionGranted.value) {
             launchCoordinator.checkRuntimeAsync()
+        }
+
+        // 脚本插件 · onAppStart。
+        // 只在冷启动跑（savedInstanceState == null）：横屏翻转会重建 Activity，
+        // 不判断的话每次转屏都会重跑一遍脚本。延迟 2.5 秒避开冷启动高峰，
+        // 整段包 runCatching —— 脚本写错绝不能让启动器起不来。
+        if (savedInstanceState == null && eulaAgreed.value) {
+            window.decorView.postDelayed({
+                runCatching {
+                    com.verse.explorer.app.plugin.PluginScriptRunner.runHook(
+                        applicationContext,
+                        com.verse.explorer.core.plugin.PluginHooks.APP_START
+                    )
+                }
+            }, 2500)
         }
 
         setContent {
@@ -170,15 +215,21 @@ class MainActivity : ComponentActivity() {
                                 else Modifier.windowInsetsPadding(WindowInsets.displayCutout)
                             )
                     ) {
+                    // 开场动画只跑一次：rememberSaveable 保证翻转屏幕（横屏 SENSOR_LANDSCAPE
+                    // 允许 180° 掉头重建 Activity）时不会从第一帧重播
+                    var introFinished by rememberSaveable { mutableStateOf(false) }
+                    val showIntro = !eulaAgreed.value && !introFinished
                     val showEula = !eulaAgreed.value
                     val showPermission = eulaAgreed.value && !permissionGranted.value
                     val showSetup = eulaAgreed.value && permissionGranted.value && stateChecked.value && !setupComplete.value
                     val showMain = eulaAgreed.value && permissionGranted.value && stateChecked.value && setupComplete.value
                     val showLoading = eulaAgreed.value && permissionGranted.value && !stateChecked.value
 
-                    // 权限授予后自动触发运行时检查
-                    LaunchedEffect(permissionGranted.value) {
-                        if (permissionGranted.value && !stateChecked.value) {
+                    // 协议同意 / 权限授予后自动触发运行时检查。
+                    // 必须同时盯 eulaAgreed：老用户重走引导事件时，onCreate 里因为协议「未同意」
+                    // 跳过了检查，同意那一刻若没人再触发，就会永远卡在「正在检查运行环境」。
+                    LaunchedEffect(eulaAgreed.value, permissionGranted.value) {
+                        if (eulaAgreed.value && permissionGranted.value && !stateChecked.value) {
                             launchCoordinator.checkRuntimeAsync()
                         }
                     }
@@ -196,61 +247,93 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    if (showEula) {
-                        EulaAgreementDialog(
-                            onAgree = {
-                                prefs.edit().putBoolean("isAgree", true).apply()
-                                eulaAgreed.value = true
-                            },
-                            onDisagree = { finish() }
-                        )
-                        return@Box
+                    // 首启链路的阶段。用枚举 + AnimatedContent，而不是一串 if + return@Box：
+                    // 原来的写法是硬切，一帧内整屏换掉，观感上就是「闪一下」。
+                    val stage = when {
+                        showIntro -> OnboardingStage.Intro
+                        showEula -> OnboardingStage.Agreement
+                        showPermission -> OnboardingStage.Permission
+                        showSetup -> OnboardingStage.Setup
+                        showLoading -> OnboardingStage.Loading
+                        else -> OnboardingStage.Main
                     }
 
-                    if (showPermission) {
-                        PermissionRequestDialog(
-                            onRequest = { requestStoragePermissionCompat(this@MainActivity, permissionLauncher) },
-                            onRecheck = { permissionGranted.value = hasStoragePermission(this@MainActivity) },
-                            onCancel = { finish() }
-                        )
-                        return@Box
-                    }
+                    AnimatedContent(
+                        targetState = stage,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            // 新页淡入并轻微上浮，旧页纯淡出。不用左右滑动：这几张页都铺满整屏，
+                            // 滑动会露出后面的黑底；淡入比淡出慢一点，视觉上是「叠上来」
+                            (fadeIn(animationSpec = tween(280, delayMillis = 90)) +
+                                slideInVertically(
+                                    animationSpec = tween(360, easing = FastOutSlowInEasing),
+                                    initialOffsetY = { it / 26 }
+                                )).togetherWith(fadeOut(animationSpec = tween(170)))
+                        },
+                        label = "onboarding"
+                    ) { current ->
+                        when (current) {
+                            OnboardingStage.Intro -> IntroScreen(onContinue = { introFinished = true })
 
-                    if (showSetup) {
-                        RuntimeSetupScreen(
-                            onSetupComplete = {
-                                setupComplete.value = true
-                                jreReady.value = true
+                            OnboardingStage.Agreement -> AgreementScreen(
+                                onAgree = {
+                                    prefs.edit()
+                                        .putBoolean("isAgree", true)
+                                        // 记下本次引导事件已完成，下次启动不再重播开场动画
+                                        .putInt(PREF_ONBOARDING_EVENT, ONBOARDING_EVENT)
+                                        .apply()
+                                    // 同时写入协议版本：MainScreen 里的 AgreementGate 是按版本号
+                                    // 判断「协议更新后重新确认」的，只写 isAgree 会让首次启动连弹两次协议页
+                                    SettingsRepository.setAgreedAgreementVersion(AGREEMENT_VERSION)
+                                    eulaAgreed.value = true
+                                },
+                                onDisagree = { finish() }
+                            )
+
+                            OnboardingStage.Permission -> PermissionRequestDialog(
+                                onRequest = { requestStoragePermissionCompat(this@MainActivity, permissionLauncher) },
+                                onRecheck = { permissionGranted.value = hasStoragePermission(this@MainActivity) },
+                                onCancel = { finish() }
+                            )
+
+                            OnboardingStage.Setup -> RuntimeSetupScreen(
+                                onSetupComplete = {
+                                    setupComplete.value = true
+                                    jreReady.value = true
+                                }
+                            )
+
+                            OnboardingStage.Loading -> Box(
+                                modifier = Modifier.fillMaxSize().background(VerseColors.PcBgPrimary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    RoseLoader(modifier = Modifier.size(40.dp), size = 40.dp)
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        "正在检查运行环境...",
+                                        color = VerseColors.PcTextSecondary,
+                                        fontSize = 14.sp
+                                    )
+                                }
                             }
-                        )
-                        return@Box
-                    }
 
-                    // 加载中 — 等待运行时状态检查完成
-                    if (showLoading) {
-                        Box(modifier = Modifier.fillMaxSize().background(VerseColors.PcBgPrimary),
-                            contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                RoseLoader(modifier = Modifier.size(40.dp), size = 40.dp)
-                                Spacer(Modifier.height(16.dp))
-                                Text("正在检查运行环境...", color = VerseColors.PcTextSecondary, fontSize = 14.sp)
+                            OnboardingStage.Main -> {
+                                try {
+                                    (applicationContext as? com.verse.explorer.app.VerseApplication)
+                                        ?.writeBootLog("Showing MainScreen")
+                                } catch (_: Throwable) {}
+                                MainScreen(
+                                    jreReady = jreReady.value,
+                                    onLaunchGame = { versionId ->
+                                        launchCoordinator.launchGame(versionId)
+                                    },
+                                    shareImportUri = shareImportUri.value,
+                                    onShareImportHandled = { shareImportUri.value = null }
+                                )
                             }
                         }
-                        return@Box
                     }
-
-                    // 主界面
-                    try {
-                        (applicationContext as? com.verse.explorer.app.VerseApplication)?.writeBootLog("Showing MainScreen")
-                    } catch (_: Throwable) {}
-                    MainScreen(
-                        jreReady = jreReady.value,
-                        onLaunchGame = { versionId ->
-                            launchCoordinator.launchGame(versionId)
-                        },
-                        shareImportUri = shareImportUri.value,
-                        onShareImportHandled = { shareImportUri.value = null }
-                    )
                     }
                 }
             }
@@ -284,3 +367,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+/** 首启链路的阶段；仅用于动画过渡的目标状态，业务判定仍在 LaunchedEffect / 状态变量里 */
+private enum class OnboardingStage { Intro, Agreement, Permission, Setup, Loading, Main }

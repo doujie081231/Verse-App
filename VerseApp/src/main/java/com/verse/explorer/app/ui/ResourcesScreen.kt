@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Flare
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,10 +41,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
+import com.verse.explorer.app.plugin.PluginContributions
 import com.verse.explorer.app.ui.theme.VerseColors
 
 /**
@@ -67,18 +70,24 @@ private val RESOURCE_ENTRIES = listOf(
     ResourceEntry("整合包", Icons.Outlined.Inventory2, "resources_modpacks"),
     ResourceEntry("模组", Icons.Outlined.Extension, "resources_mods"),
     ResourceEntry("材质包", Icons.Outlined.Palette, "resources_resourcepacks"),
-    ResourceEntry("光影", Icons.Outlined.Flare, "resources_shaders")
+    ResourceEntry("光影", Icons.Outlined.Flare, "resources_shaders"),
+    ResourceEntry("插件", Icons.Outlined.Widgets, "resources_plugins")
 )
 
 @Composable
 fun ResourcesScreen(navController: NavHostController) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    // 插件往左栏加的分类。点了直接打开它的页面（插件页是全屏独立页，
+    // 右栏没有可切换的内容，硬做成「选中态 + 空列表」反而多一步）
+    val contributions = PluginContributions.rememberPluginContributions(context)
 
     Row(modifier = Modifier.fillMaxSize()) {
-        // 左栏：分类
+        // 左栏：分类。宽度压到 108dp（原 132dp）—— 横屏下内容区总共就 700dp 出头，
+        // 导航不该吃掉五分之一；行高同步收一档，六项仍在同一屏内放得下
         Column(
             modifier = Modifier
-                .width(132.dp)
+                .width(108.dp)
                 .fillMaxHeight()
                 .statusBarsPadding()
                 .navigationBarsPadding()
@@ -99,6 +108,24 @@ fun ResourcesScreen(navController: NavHostController) {
                     active = selected == index,
                     onClick = { selected = index }
                 )
+            }
+            if (contributions.tabs.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(VerseColors.PcBorderSubtle)
+                )
+                Spacer(Modifier.height(4.dp))
+                contributions.tabs.forEach { slot ->
+                    ResourceRailItem(
+                        entry = ResourceEntry(slot.title, slot.icon, "plugin:${slot.key}"),
+                        active = false,
+                        onClick = { slot.open(context) }
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             // 分隔线：把「下载类」与将来的收藏/历史留出位置（当前只做分隔，不放占位项）
@@ -123,6 +150,7 @@ fun ResourcesScreen(navController: NavHostController) {
                 2 -> ModsScreen(navController)
                 3 -> ResourcePacksScreen(navController)
                 4 -> ShadersScreen(navController)
+                5 -> PluginsScreen(navController)
             }
         }
     }
@@ -150,15 +178,15 @@ private fun ResourceRailItem(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = 9.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Icon(entry.icon, entry.label, Modifier.size(16.dp), tint = foreground)
+        Icon(entry.icon, entry.label, Modifier.size(15.dp), tint = foreground)
         Text(
             text = entry.label,
             color = foreground,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1
         )

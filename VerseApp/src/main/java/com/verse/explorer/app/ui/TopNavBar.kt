@@ -46,7 +46,7 @@ import com.verse.explorer.app.ui.theme.VerseColors
 internal fun TopNavBar(
     items: List<NavItem>,
     currentRoute: String?,
-    onSelect: (Screen) -> Unit,
+    onSelect: (NavItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -59,7 +59,7 @@ internal fun TopNavBar(
     // 这段时间里每个入口的位置都在动，用户在动画中再点一下就会点到相邻的入口
     // （1.6.7 反馈「点主页跳到账户、点账户变成皮肤」）。
     var pendingCollapse by remember { mutableStateOf(false) }
-    val activeItem = items.firstOrNull { it.screen != null && it.screen.route == currentRoute }
+    val activeItem = items.firstOrNull { it.route.isNotEmpty() && it.route == currentRoute }
     LaunchedEffect(currentRoute) {
         if (pendingCollapse) {
             pendingCollapse = false
@@ -100,18 +100,22 @@ internal fun TopNavBar(
                         // 「收起—展开」之间反复打转，始终切不到别的页面（1.6.6 反馈「登上去
                         // 后无法切换界面」）。收起只跟随切页发生，点当前页签永远保持展开。
                         collapsed = false
+                    } else if (item.plugin != null) {
+                        // 插件入口打开的是独立页面，宿主路由不变，
+                        // 所以不走 pendingCollapse（否则导航收起了却没有切页可等）
+                        onSelect(item)
                     } else {
                         // 切页面并收起：收起要等路由切换后再落地（见 pendingCollapse 注释），
                         // 否则动画期间入口位置漂移，紧接着的第二次点击会落到隔壁入口上
                         screen?.let {
                             pendingCollapse = true
-                            onSelect(it)
+                            onSelect(item)
                         }
                     }
                 },
                 // 引导要逐个入口挖洞讲解，所以每个入口单独登记一个锚点
                 modifier = Modifier.guideAnchor(
-                    GuideAnchors.navItem(screen?.route ?: item.label)
+                    GuideAnchors.navItem(item.route.ifEmpty { item.label })
                 )
             )
         }

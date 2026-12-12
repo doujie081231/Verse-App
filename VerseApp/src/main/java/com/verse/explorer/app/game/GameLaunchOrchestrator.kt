@@ -129,6 +129,17 @@ class GameLaunchOrchestrator(
         statusOverlay.setMessage("版本: ${params.versionId}")
         statusOverlay.setIndeterminate(true)
 
+        // 脚本插件 · onLaunchBefore。
+        // 只通知、不等待：脚本跑在后台 WebView 里，返回值不能用来改这次的启动参数 ——
+        // 一旦允许脚本影响启动，「脚本有 bug → 游戏起不来」就成了稳定性事故。
+        runCatching {
+            com.verse.explorer.app.plugin.PluginScriptRunner.runHook(
+                activity.applicationContext,
+                com.verse.explorer.core.plugin.PluginHooks.LAUNCH_BEFORE,
+                params.versionId
+            )
+        }
+
         scope.launch {
             try {
                 launchGameInternal(params)
@@ -156,6 +167,15 @@ class GameLaunchOrchestrator(
     fun handleGameExit(code: Int) {
         isLaunching = false
         VerseLogger.info("游戏退出，code=$code", TAG)
+
+        // 脚本插件 · onLaunchAfter：此时实例目录仍是启动时那个，读日志有意义
+        runCatching {
+            com.verse.explorer.app.plugin.PluginScriptRunner.runHook(
+                activity.applicationContext,
+                com.verse.explorer.core.plugin.PluginHooks.LAUNCH_AFTER,
+                currentVersionId
+            )
+        }
 
         // 退出码 6/-1 这类原生崩溃，latest.log 里只有一行被截断的堆栈摘要，
         // 真正定位靠 hs_err_pid*.log 的 Problematic frame。这里把关键几行抄进
