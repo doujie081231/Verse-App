@@ -47,7 +47,8 @@ jobs:
       - name: Build arm64 release
         run: |
           chmod +x gradlew
-          ./gradlew -Darch=arm64 :VerseApp:assembleRelease --no-configuration-cache --console=plain
+          df -h
+          ./gradlew -Darch=arm64 :VerseApp:assembleRelease --no-configuration-cache --console=plain --stacktrace
 
       - name: List outputs
         run: find VerseApp/build/outputs -type f -name "*.apk" -ls
