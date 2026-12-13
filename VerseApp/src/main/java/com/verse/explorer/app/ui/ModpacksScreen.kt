@@ -47,7 +47,7 @@ fun ModpacksScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     val loaders = listOf("全部", "Fabric", "Forge", "NeoForge", "Quilt", "Vanilla")
-    val versions = listOf("全部", "1.21", "1.20", "1.19", "1.18", "1.17", "1.16")
+    val versions = rememberMcVersionFilterOptions(leading = listOf("全部"))
 
     Box(
         modifier = Modifier

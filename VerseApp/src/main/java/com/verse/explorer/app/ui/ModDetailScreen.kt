@@ -134,21 +134,16 @@ fun ModDetailScreen(
     var selectedVersion by remember { mutableStateOf<ResourceVersion?>(null) }
     var retryCount by remember { mutableStateOf(0) }
 
-    // 前置依赖：从版本列表聚合（描述 tab 内嵌展示），名称/图标按依赖自身来源解析
-    // 同一项目在不同版本里可能一个标 required、一个标 optional（Modrinth 由作者各自标注），
-    // 这里按「最严」合并：只要有一处标必需就按必需处理，避免把必装前置显示成可选、
-    // 或者把可选当成必装塞给用户。
-    val deps = remember(versions) {
-        val flat = versions.flatMap { it.dependencies }.filter { it.projectId.isNotBlank() }
-        val requiredIds = flat.filter { it.type == "required" }.map { it.projectId }.toSet()
-        flat.distinctBy { it.projectId }.map {
-            if (it.projectId in requiredIds && it.type != "required") it.copy(type = "required") else it
-        }
+    // 前置依赖只取当前选中的那个文件版本自己的 dependencies。
+    // 不能把版本列表里所有版本的依赖合并：同一模组不同 MC 版本需要的前置并不相同，
+    // 聚合后会把「别的版本才需要」的前置也推荐给当前版本。
+    val selectedDeps = remember(selectedVersion) {
+        selectedVersion?.dependencies.orEmpty().filter { it.projectId.isNotBlank() }
     }
     var depDetails by remember { mutableStateOf<Map<String, ResourceDetail>>(emptyMap()) }
-    LaunchedEffect(deps) {
+    LaunchedEffect(selectedDeps) {
         val map = mutableMapOf<String, ResourceDetail>()
-        deps.forEach { d ->
+        selectedDeps.forEach { d ->
             if (d.projectId !in map) {
                 runCatching { repository.getDetail(d.projectId, d.source) }
                     .onSuccess { map[d.projectId] = it }
@@ -575,17 +570,15 @@ fun ModDetailScreen(
     /**
      * 解析安装对话框里的依赖清单。
      *
-     * 依赖来源优先取「当前选中的那个版本」自己的 dependencies（ZL2 同做法），
-     * 该版本没标注时回退到页面上聚合的清单，避免老版本元数据缺失时整块空白。
+     * 依赖来源只取「当前选中的那个版本」自己的 dependencies，
+     * 不再回退到页面聚合清单：聚合会把其他 MC 版本才需要的前置带进来。
      * 「已安装」按目标版本 mods 目录里的 ModID 判定，已装的项目默认不勾选。
      */
     suspend fun loadInstallDependencies(): List<InstallDependencyItem> {
         if (projectType != "mod") return emptyList()
         val ver = selectedVersion ?: return emptyList()
         val edges = ver.dependencies
-            .takeIf { it.isNotEmpty() }
-            ?.map { DependencyEdge(it.projectId, it.versionId, it.source.ifBlank { source }, it.type) }
-            ?: deps.map { DependencyEdge(it.projectId, it.versionId, it.source, it.type) }
+            .map { DependencyEdge(it.projectId, it.versionId, it.source.ifBlank { source }, it.type) }
         val groups = DependencyGraph.group(edges)
         val roots = groups.required + groups.optional
         if (roots.isEmpty()) return emptyList()
@@ -599,7 +592,12 @@ fun ModDetailScreen(
         return roots.map { edge ->
             val info = depDetails[edge.projectId]
                 ?: runCatching { repository.getDetail(edge.projectId, edge.source) }.getOrNull()
-            val slugId = ModJarInspector.normalize(info?.slug.orEmpty())
+            // 不同模组的 slug / 标题 / 项目 ID 与 jar 内 ModID 可能不完全一致，
+            // 三个候选都归一化后比较，避免已经装过却仍默认勾选。
+            val candidates = listOf(info?.slug, info?.title, edge.projectId)
+                .mapNotNull { it?.takeIf { s -> s.isNotBlank() } }
+                .map { ModJarInspector.normalize(it) }
+                .filter { it.isNotEmpty() }
             InstallDependencyItem(
                 projectId = edge.projectId,
                 source = edge.source,
@@ -610,7 +608,7 @@ fun ModDetailScreen(
                 iconUrl = info?.iconUrl,
                 downloads = info?.downloads ?: 0L,
                 loaders = info?.loaders.orEmpty(),
-                installed = slugId.isNotEmpty() && slugId in installedIds,
+                installed = candidates.any { it in installedIds },
                 available = info != null
             )
         }
@@ -1255,7 +1253,7 @@ fun ModDetailScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
                                     ) {
                                         // 随页面滚动，不占用固定纵向空间；整合包自带全部依赖，不展示前置模组区块
-                                        if (deps.isNotEmpty() && projectType != "modpack") {
+                                        if (selectedDeps.isNotEmpty() && projectType != "modpack") {
                                             item {
                                                 Surface(
                                                     shape = RoundedCornerShape(8.dp),
@@ -1284,7 +1282,7 @@ fun ModDetailScreen(
                                                             Text("前置模组", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = VerseColors.PcTextPrimary)
                                                             Spacer(Modifier.width(6.dp))
                                                             Text(
-                                                                "${deps.count { it.type == "required" }} 必需",
+                                                                "${selectedDeps.count { it.type == "required" }} 必需",
                                                                 fontSize = 12.sp,
                                                                 color = VerseColors.PcTextMuted
                                                             )
@@ -1301,9 +1299,9 @@ fun ModDetailScreen(
                                                         // 必需 / 可选分开展示（避免可选依赖被当成前置），
                                                         // 否则可选依赖会被一并当成"前置"塞给用户
                                                         listOf(
-                                                            "必需" to deps.filter { it.type == "required" },
-                                                            "可选" to deps.filter { it.type == "optional" },
-                                                            "其它" to deps.filter { it.type != "required" && it.type != "optional" }
+                                                            "必需" to selectedDeps.filter { it.type == "required" },
+                                                            "可选" to selectedDeps.filter { it.type == "optional" },
+                                                            "其它" to selectedDeps.filter { it.type != "required" && it.type != "optional" }
                                                         ).forEach { (groupName, group) ->
                                                             if (group.isEmpty()) return@forEach
                                                             Text(

@@ -256,7 +256,17 @@ public class DefaultLauncher extends Launcher {
         if (jnaVersion != null && !jnaVersion.isEmpty()) {
             libJna = new File(libJna, jnaVersion);
         }
-        res.addDefault("-Djna.boot.library.path=", libJna.exists() ? libJna.getAbsolutePath() : context.getApplicationInfo().nativeLibraryDir);
+        // 运行目录存在但 libjnidispatch.so 缺失/损坏时，回退到 APK 自带 native 库目录，
+        // 避免 1.7.1 上因空文件或旧版 native 导致 JNA 加载失败。
+        File jnaNative = new File(libJna, "libjnidispatch.so");
+        String jnaBootPath = libJna.getAbsolutePath();
+        if (!jnaNative.isFile() || jnaNative.length() <= 1024) {
+            File appNativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
+            if (new File(appNativeDir, "libjnidispatch.so").isFile()) {
+                jnaBootPath = appNativeDir.getAbsolutePath();
+            }
+        }
+        res.addDefault("-Djna.boot.library.path=", jnaBootPath);
 
         if (getInjectorArg() != null && options.isBeGesture()) {
             res.addDefault("-Dfcl.injector=", getInjectorArg());

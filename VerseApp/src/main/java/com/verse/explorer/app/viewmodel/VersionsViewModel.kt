@@ -11,6 +11,8 @@ import com.verse.explorer.core.version.MinecraftVersion
 import com.verse.explorer.core.version.VersionManager
 import com.verse.explorer.core.version.VersionManifest
 import com.verse.explorer.core.version.VersionType
+import com.verse.explorer.core.resource.ResourceRepository
+import com.verse.explorer.core.resource.ResourceVersion
 import com.verse.explorer.app.download.DownloadCenter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -160,7 +162,8 @@ class VersionsViewModel(application: Application) : AndroidViewModel(application
         version: MinecraftVersion,
         installName: String = version.id,
         loaderType: String? = null,
-        loaderVersion: String? = null
+        loaderVersion: String? = null,
+        fabricApiVersion: ResourceVersion? = null
     ) {
         // 防重入（真机日志实锤过两次安装并发：两个 FCL 任务图 + 两个 :jvm 安装器
         // 互相踩踏后双双卡死）。上一个安装仍标记为进行中时，先取消并清理再重开。
@@ -209,12 +212,37 @@ class VersionsViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 if (success) {
+                    // Fabric 加载器安装成功后，把用户勾选的 Fabric API 作为模组写进实例 mods 目录。
+                    // API 是独立资源下载，失败不回滚已经装好的游戏版本。
+                    var fabricApiError: String? = null
+                    if (fabricApiVersion != null) {
+                        _installState.value = InstallState(
+                            versionId = version.id,
+                            installName = installName,
+                            stage = InstallStage.DOWNLOADING_VERSION,
+                            message = "安装 Fabric API ${fabricApiVersion.versionNumber}...",
+                            isInstalling = true
+                        )
+                        val apiResult = runCatching {
+                            ResourceRepository(getApplication())
+                                .downloadVersionForVersions(
+                                    projectType = "mod",
+                                    version = fabricApiVersion,
+                                    targetVersionIds = listOf(installName.ifBlank { version.id }),
+                                    skipIfModIdInstalled = true
+                                )
+                        }.getOrElse { Result.failure(it) }
+                        if (apiResult.isFailure) {
+                            fabricApiError = apiResult.exceptionOrNull()?.message
+                        }
+                    }
                     loadLocalVersions()
                     _installState.value = InstallState(
                         versionId = version.id,
                         installName = installName,
                         isInstalling = false,
-                        isCompleted = true
+                        isCompleted = true,
+                        message = fabricApiError?.let { "Fabric API 下载失败：$it" } ?: ""
                     )
                 } else {
                     // GameInstaller 内部失败走 FAILED 进度返回 false（不抛异常），同样要清理

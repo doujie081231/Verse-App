@@ -8,7 +8,7 @@
   "abi": "arm64-v8a",
   "shellPackage": "dev.horizonlab.horizon",
   "apkSize": 71687037,
-  "derivedUrl": "https://verselauncher.cn/download/horizon-derived.zip",
-  "derivedUrlNote": "主地址走官网静态（国内直连，约 0.5s）；derivedUrlFallback 是 GitHub 原始资产，主地址失效时用镜像加速兜底",
+  "derivedUrl": "https://gitee.com/doujie081231/verse-pc2/releases/download/horizon-derived-1/horizon-derived.zip",
+  "derivedUrlNote": "主地址走 Gitee Release（国内直连、免登录，302 到 Gitee CDN）；derivedUrlFallback 是 GitHub 原始资产，主地址失效时用镜像加速兜底",
   "derivedUrlFallback": "https://github.com/doujie081231/Verse-App/releases/download/derived-4bd82ed45b72/horizon-derived.zip"
 }
