@@ -106,7 +106,12 @@ object RuntimeSetupManager {
      * 旧版本写入的标记是 "1"（固定值）或 APK 时间戳，迁移时自然不匹配，
      * 会触发一次重装，之后按本常量比较。
      */
-    private const val RUNTIME_BUNDLE_VERSION = 2
+    /**
+     * 运行时资产打包版本：改动 assets/app_runtime 下任何文件都必须 +1，
+     * 否则设备上已有的旧副本不会被重装（JNA 5.14→5.19.1 就是靠这个触发更新：
+     * 旧 jar 与 7.0.4 native 版本不匹配，JNA 直接拒绝加载）。
+     */
+    private const val RUNTIME_BUNDLE_VERSION = 3
 
     private fun bundleStamp(): String = "bundle:$RUNTIME_BUNDLE_VERSION"
 
@@ -238,7 +243,7 @@ object RuntimeSetupManager {
             val jnaJar = File(targetDir, "jna.jar")
             val downloaded = downloadFileWithMirror(
                 "jna/jna.jar",
-                "net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar",
+                "net/java/dev/jna/jna/5.19.1/jna-5.19.1.jar",
                 jnaJar
             )
             if (!downloaded) {

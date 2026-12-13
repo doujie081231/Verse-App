@@ -210,34 +210,32 @@ class NativesDeployer(private val context: Context, private val log: (String) ->
         val jnaRuntimeDir = File(context.getDir("runtime", 0), "jna")
         val jnaDirLib = File(jnaRuntimeDir, "libjnidispatch.so")
 
-        val alreadyExists = jnaLibFile.exists() && jnaLibFile.length() > 1024
-        val jnaDirExists = jnaDirLib.exists() && jnaDirLib.length() > 1024
+        // APK 自带的 libjnidispatch.so 是按 Android 目标编译的，是唯一可信来源。
+        // jna.jar 内的 com/sun/jna/linux-* 为 glibc 链接产物，写进 jna.boot.library.path
+        // 后加载会抛 UnsatisfiedLinkError: library "libc.so.6" not found。
+        val apkJnaLib = File(context.applicationInfo.nativeLibraryDir, "libjnidispatch.so")
+        val apkUsable = apkJnaLib.exists() && apkJnaLib.length() > 1024
 
-        if (alreadyExists && jnaDirExists) return
+        var source: File? = null
 
-        var extractSuccess = false
-
-        val targetAbi = NativesAbiPolicy.resolve(Build.SUPPORTED_ABIS?.toList().orEmpty())
-
-        if (!alreadyExists) {
-            // 注意：classpath 中的 MC jna jar 会被 DefaultLauncher 替换为本机 jna.jar，保证 Java 层与 native 版本一致。
-            if (!extractSuccess) {
+        if (apkUsable) {
+            source = apkJnaLib
+        } else {
+            val targetAbi = NativesAbiPolicy.resolve(Build.SUPPORTED_ABIS?.toList().orEmpty())
+            val jnaJar = File(jnaRuntimeDir, "jna.jar")
+            if (jnaJar.exists()) {
                 try {
-                    val jnaJar = File(jnaRuntimeDir, "jna.jar")
-                    if (jnaJar.exists()) {
-                        JarFile(jnaJar).use { jar ->
-                            val jnaEntries = NativesAbiPolicy.jnaEntries(targetAbi)
-                            for (name in jnaEntries) {
-                                val entry = jar.getJarEntry(name) ?: continue
-                                jar.getInputStream(entry).use { input ->
-                                    jnaLibFile.outputStream().use { output -> input.copyTo(output) }
-                                }
-                                jnaLibFile.setExecutable(true, false)
-                                jnaLibFile.setReadable(true, false)
-                                extractSuccess = true
-                                log("从jna.jar提取libjnidispatch.so ($targetAbi): ${jnaLibFile.length()} bytes [entry=$name]\n")
-                                break
+                    JarFile(jnaJar).use { jar ->
+                        for (name in NativesAbiPolicy.jnaEntries(targetAbi)) {
+                            val entry = jar.getJarEntry(name) ?: continue
+                            val tmp = File(nativesDir, ".libjnidispatch.so.tmp")
+                            tmp.parentFile?.mkdirs()
+                            jar.getInputStream(entry).use { input ->
+                                tmp.outputStream().use { output -> input.copyTo(output) }
                             }
+                            source = tmp
+                            log("从jna.jar提取libjnidispatch.so ($targetAbi): ${tmp.length()} bytes [entry=$name]\n")
+                            break
                         }
                     }
                 } catch (e: Exception) {
@@ -245,60 +243,46 @@ class NativesDeployer(private val context: Context, private val log: (String) ->
                 }
             }
 
-            if (!extractSuccess) {
+            if (source == null) {
                 try {
-                    val apkNativeDir = File(context.applicationInfo.nativeLibraryDir)
-                    val apkJnaLib = File(apkNativeDir, "libjnidispatch.so")
-                    if (apkJnaLib.exists() && apkJnaLib.length() > 1024) {
-                        apkJnaLib.inputStream().use { input ->
-                            jnaLibFile.outputStream().use { output -> input.copyTo(output) }
-                        }
-                        jnaLibFile.setExecutable(true, false)
-                        jnaLibFile.setReadable(true, false)
-                        extractSuccess = true
-                        log("从APK复制libjnidispatch.so: ${jnaLibFile.length()} bytes\n")
-                    } else {
-                        log("APK中libjnidispatch.so不存在: ${apkJnaLib.absolutePath} (exists=${apkJnaLib.exists()}, size=${apkJnaLib.length()})\n")
-                    }
-                } catch (e: Exception) {
-                    log("从APK复制libjnidispatch.so异常: ${e.message}\n")
-                }
-            }
-
-            if (!extractSuccess) {
-                try {
+                    val tmp = File(nativesDir, ".libjnidispatch.so.tmp")
+                    tmp.parentFile?.mkdirs()
                     context.assets.open("natives/libjnidispatch.so").use { input ->
-                        jnaLibFile.outputStream().use { output -> input.copyTo(output) }
+                        tmp.outputStream().use { output -> input.copyTo(output) }
                     }
-                    jnaLibFile.setExecutable(true, false)
-                    jnaLibFile.setReadable(true, false)
-                    extractSuccess = true
-                    log("从assets提取libjnidispatch.so: ${jnaLibFile.length()} bytes\n")
+                    source = tmp
+                    log("从assets提取libjnidispatch.so: ${tmp.length()} bytes\n")
                 } catch (e: Exception) {
                     log("从assets提取libjnidispatch.so失败: ${e.message}\n")
                 }
             }
-        } else {
-            extractSuccess = true
         }
 
-        if (!extractSuccess) {
+        val real = source
+        if (real == null) {
             log("警告: libjnidispatch.so 未找到！JNA可能无法加载！\n")
             return
         }
 
-        if (!jnaDirExists) {
-            try {
-                jnaDirLib.parentFile?.mkdirs()
-                File(nativesDir, "libjnidispatch.so").inputStream().use { input ->
-                    jnaDirLib.outputStream().use { output -> input.copyTo(output) }
-                }
-                jnaDirLib.setExecutable(true, false)
-                jnaDirLib.setReadable(true, false)
-                log("复制libjnidispatch.so到jna目录: ${jnaDirLib.length()} bytes [jna.boot.library.path固定]\n")
-            } catch (e: Exception) {
-                log("复制libjnidispatch.so到jna目录失败: ${e.message}\n")
+        // 两处都要落：游戏 natives 目录与 jna.boot.library.path 指向的目录。
+        // 大小不一致即视为旧版本（历史上可能被 glibc 版覆盖过），强制重新同步。
+        syncJnaLib(real, jnaLibFile, "natives")
+        syncJnaLib(real, jnaDirLib, "jna.boot.library.path")
+        if (real.name == ".libjnidispatch.so.tmp") real.delete()
+    }
+
+    private fun syncJnaLib(source: File, target: File, label: String) {
+        if (target.exists() && target.length() == source.length()) return
+        try {
+            target.parentFile?.mkdirs()
+            source.inputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
             }
+            target.setExecutable(true, false)
+            target.setReadable(true, false)
+            log("同步libjnidispatch.so到${label}: ${target.length()} bytes\n")
+        } catch (e: Exception) {
+            log("同步libjnidispatch.so到${label}失败: ${e.message}\n")
         }
     }
 

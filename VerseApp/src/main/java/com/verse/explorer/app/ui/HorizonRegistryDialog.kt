@@ -41,7 +41,7 @@ import com.verse.explorer.app.ui.theme.VerseColors
 import kotlinx.coroutines.launch
 
 /** 单个项目的安装状态 */
-private sealed interface InstallUi {
+internal sealed interface InstallUi {
     data object Idle : InstallUi
     data class Running(val progress: Float) : InstallUi
     data object Done : InstallUi
@@ -253,7 +253,7 @@ fun HorizonRegistryDialog(
 }
 
 @Composable
-private fun RegistryRow(
+internal fun RegistryRow(
     project: RegistryProject,
     installState: InstallUi,
     onInstall: () -> Unit,

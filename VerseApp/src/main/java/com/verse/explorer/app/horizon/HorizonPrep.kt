@@ -342,7 +342,7 @@ object HorizonPrep {
 
     /**
      * 派生包的下载通道，按「快 → 慢」排序：
-     * 1. 官网静态地址（国内直连，实测 4MB 约 0.5 秒）
+     * 1. Gitee Release 附件（国内直连、免登录，4MB 约 1 秒；horizon_meta.json 的 derivedUrl）
      * 2. GitHub 原始资产（弱网常失败，但作为权威来源保留）
      * 3. GitHub 资产 + 公共加速前缀（前面几条全挂时的兜底）
      */

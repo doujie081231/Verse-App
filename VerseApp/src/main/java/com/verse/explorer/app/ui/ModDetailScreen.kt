@@ -49,6 +49,7 @@ import com.verse.explorer.app.download.DownloadCenter
 import com.verse.explorer.app.download.DownloadCenterState
 import com.verse.explorer.app.download.ModpackInstallSession
 import com.verse.explorer.app.ui.components.GlassCard
+import com.verse.explorer.app.ui.components.ModpackCompatWarningDialog
 import com.verse.explorer.app.ui.components.ModpackInstallDialog
 import com.verse.explorer.app.ui.components.ModpackInstallPhase
 import com.verse.explorer.app.ui.components.ModpackInstallUiState
@@ -134,16 +135,22 @@ fun ModDetailScreen(
     var selectedVersion by remember { mutableStateOf<ResourceVersion?>(null) }
     var retryCount by remember { mutableStateOf(0) }
 
-    // 前置依赖只取当前选中的那个文件版本自己的 dependencies。
-    // 不能把版本列表里所有版本的依赖合并：同一模组不同 MC 版本需要的前置并不相同，
-    // 聚合后会把「别的版本才需要」的前置也推荐给当前版本。
-    val selectedDeps = remember(selectedVersion) {
-        selectedVersion?.dependencies.orEmpty().filter { it.projectId.isNotBlank() }
+    // 前置依赖：只取「当前选中的那个版本文件」自己声明的依赖（对齐 ZL2
+    // `PlatformVersion.platformDependencies()`）。旧实现把整页所有版本的依赖摊平再按项目去重，
+    // 结果把老版本/其他加载器版本才需要的前置也列了出来（用户反馈「推荐了并不需要的前置」）。
+    val deps = remember(versions, selectedVersion) {
+        val ver = selectedVersion
+        if (ver != null) {
+            ver.dependencies.filter { it.projectId.isNotBlank() }.distinctBy { it.projectId }
+        } else {
+            // 还没选版本（版本列表未到）时先空着，避免闪现别的版本的依赖
+            emptyList()
+        }
     }
     var depDetails by remember { mutableStateOf<Map<String, ResourceDetail>>(emptyMap()) }
-    LaunchedEffect(selectedDeps) {
+    LaunchedEffect(deps) {
         val map = mutableMapOf<String, ResourceDetail>()
-        selectedDeps.forEach { d ->
+        deps.forEach { d ->
             if (d.projectId !in map) {
                 runCatching { repository.getDetail(d.projectId, d.source) }
                     .onSuccess { map[d.projectId] = it }
@@ -209,6 +216,8 @@ fun ModDetailScreen(
     var pendingModpackInstall by remember { mutableStateOf<Pair<ResourceVersion, String?>?>(null) }
 
     var showModpackNamingDialog by remember { mutableStateOf(false) }
+    /** 命名确认后待「兼容性提示」放行才真正开始下载安装（整合包为电脑制作） */
+    var pendingCompatInstall by remember { mutableStateOf<Pair<ResourceVersion, String>?>(null) }
     var modpackConfirmName by remember { mutableStateOf<String?>(null) }
 
     // 从小窗「展开」跳回本页时恢复弹窗：最小化记录已被清除、安装链路仍在跑
@@ -570,34 +579,51 @@ fun ModDetailScreen(
     /**
      * 解析安装对话框里的依赖清单。
      *
-     * 依赖来源只取「当前选中的那个版本」自己的 dependencies，
-     * 不再回退到页面聚合清单：聚合会把其他 MC 版本才需要的前置带进来。
-     * 「已安装」按目标版本 mods 目录里的 ModID 判定，已装的项目默认不勾选。
+     * 依赖来源**只取当前选中的那个版本**自己的 dependencies（ZL2 同做法）。
+     * 旧实现在该版本没有标注时回退到「整页聚合清单」，于是把别的版本才需要的前置也拉进来，
+     * 用户看到的就是「所有版本的前置都被推荐了」——这里不再回退。
+     *
+     * 「已安装」判定：先用 SHA1→Modrinth project_id 精确匹配（slug 与 jar 内 ModID 常常不同名），
+     * 再用 ModID 兜底（离线/查不到时仍能挡住大部分重复安装）。已装的项目默认不勾选。
      */
-    suspend fun loadInstallDependencies(): List<InstallDependencyItem> {
+    suspend fun loadInstallDependencies(targetVersions: List<MinecraftVersion> = emptyList()): List<InstallDependencyItem> {
         if (projectType != "mod") return emptyList()
         val ver = selectedVersion ?: return emptyList()
         val edges = ver.dependencies
+            .filter { it.projectId.isNotBlank() }
             .map { DependencyEdge(it.projectId, it.versionId, it.source.ifBlank { source }, it.type) }
         val groups = DependencyGraph.group(edges)
         val roots = groups.required + groups.optional
         if (roots.isEmpty()) return emptyList()
 
-        // 以最近使用的版本目录为探针判断「已安装」，与对话框默认勾选的版本一致
-        val probe = installedVersions.firstOrNull {
-            it.id == SettingsRepository.getCustomSetting("last_version")
-        } ?: installedVersions.firstOrNull()
-        val installedIds = installedModIdsOf(listOfNotNull(probe))
+        // 目标版本：对话框里勾选的实例；未指定时用最近使用的那个（与默认勾选一致）
+        val targets = targetVersions.ifEmpty {
+            listOfNotNull(
+                installedVersions.firstOrNull {
+                    it.id == SettingsRepository.getCustomSetting("last_version")
+                } ?: installedVersions.firstOrNull()
+            )
+        }
+        val versionsDir = GameConfig.getVersionsDir(GameConfig.getGameDir(context))
+        val installedProjectIds = HashSet<String>()
+        val installedIds = HashSet<String>()
+        targets.forEach { tv ->
+            val modsDir = resourceDirOf(versionsDir, tv.id, "mods")
+            runCatching {
+                installedProjectIds.addAll(
+                    com.verse.explorer.core.resource.InstalledModIndex.projectIds(modsDir)
+                )
+            }
+            installedIds.addAll(
+                com.verse.explorer.core.resource.ModJarInspector.installedModIds(modsDir)
+            )
+        }
 
         return roots.map { edge ->
             val info = depDetails[edge.projectId]
                 ?: runCatching { repository.getDetail(edge.projectId, edge.source) }.getOrNull()
-            // 不同模组的 slug / 标题 / 项目 ID 与 jar 内 ModID 可能不完全一致，
-            // 三个候选都归一化后比较，避免已经装过却仍默认勾选。
-            val candidates = listOf(info?.slug, info?.title, edge.projectId)
-                .mapNotNull { it?.takeIf { s -> s.isNotBlank() } }
-                .map { ModJarInspector.normalize(it) }
-                .filter { it.isNotEmpty() }
+            val slugId = ModJarInspector.normalize(info?.slug.orEmpty())
+            val titleId = ModJarInspector.normalize(info?.title.orEmpty())
             InstallDependencyItem(
                 projectId = edge.projectId,
                 source = edge.source,
@@ -608,7 +634,9 @@ fun ModDetailScreen(
                 iconUrl = info?.iconUrl,
                 downloads = info?.downloads ?: 0L,
                 loaders = info?.loaders.orEmpty(),
-                installed = candidates.any { it in installedIds },
+                installed = edge.projectId in installedProjectIds ||
+                    (slugId.isNotEmpty() && slugId in installedIds) ||
+                    (titleId.isNotEmpty() && titleId in installedIds),
                 available = info != null
             )
         }
@@ -673,14 +701,16 @@ fun ModDetailScreen(
                 showNoVersionsWarning = true
                 return@launch
             }
-            installDependencyItems = withContext(Dispatchers.IO) { loadInstallDependencies() }
             // 依赖清单是按 selectedVersion 算出来的，必须先把文件版本对齐到目标实例的加载器，
-            // 否则 NeoForge 实例会把 Fabric 版本的前置（fabric-api）一起拉下来
-            (SettingsRepository.getCustomSetting("last_version")
-                ?: installedVersions.firstOrNull()?.id)?.let { probeId ->
-                alignSelectedVersionToLoader(probeId)
-                installDependencyItems = withContext(Dispatchers.IO) { loadInstallDependencies() }
-            }
+            // 否则 NeoForge 实例会把 Fabric 版本的前置（fabric-api）一起拉下来。
+            // 对齐后再算一次依赖，避免用对齐前的版本清单（会带出上一版的前置）。
+            val probeId = SettingsRepository.getCustomSetting("last_version")
+                ?: installedVersions.firstOrNull()?.id
+            if (probeId != null) alignSelectedVersionToLoader(probeId)
+            val targets = listOfNotNull(
+                installedVersions.firstOrNull { it.id == probeId } ?: installedVersions.firstOrNull()
+            )
+            installDependencyItems = withContext(Dispatchers.IO) { loadInstallDependencies(targets) }
             showInstallDialog = true
         }
     }
@@ -1253,7 +1283,7 @@ fun ModDetailScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
                                     ) {
                                         // 随页面滚动，不占用固定纵向空间；整合包自带全部依赖，不展示前置模组区块
-                                        if (selectedDeps.isNotEmpty() && projectType != "modpack") {
+                                        if (deps.isNotEmpty() && projectType != "modpack") {
                                             item {
                                                 Surface(
                                                     shape = RoundedCornerShape(8.dp),
@@ -1282,7 +1312,7 @@ fun ModDetailScreen(
                                                             Text("前置模组", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = VerseColors.PcTextPrimary)
                                                             Spacer(Modifier.width(6.dp))
                                                             Text(
-                                                                "${selectedDeps.count { it.type == "required" }} 必需",
+                                                                "${deps.count { it.type == "required" }} 必需",
                                                                 fontSize = 12.sp,
                                                                 color = VerseColors.PcTextMuted
                                                             )
@@ -1299,9 +1329,9 @@ fun ModDetailScreen(
                                                         // 必需 / 可选分开展示（避免可选依赖被当成前置），
                                                         // 否则可选依赖会被一并当成"前置"塞给用户
                                                         listOf(
-                                                            "必需" to selectedDeps.filter { it.type == "required" },
-                                                            "可选" to selectedDeps.filter { it.type == "optional" },
-                                                            "其它" to selectedDeps.filter { it.type != "required" && it.type != "optional" }
+                                                            "必需" to deps.filter { it.type == "required" },
+                                                            "可选" to deps.filter { it.type == "optional" },
+                                                            "其它" to deps.filter { it.type != "required" && it.type != "optional" }
                                                         ).forEach { (groupName, group) ->
                                                             if (group.isEmpty()) return@forEach
                                                             Text(
@@ -1541,6 +1571,18 @@ fun ModDetailScreen(
                 showModpackNamingDialog = false
                 modpackConfirmName = name
                 val ver = selectedVersion ?: return@VersionNamingDialog
+                // 先过「整合包为电脑制作」的提示，确认后再下载安装
+                pendingCompatInstall = ver to name
+            }
+        )
+    }
+
+    // ===== 整合包兼容性提示（对齐 ZL2：确认后继续，取消则放弃）=====
+    pendingCompatInstall?.let { (ver, name) ->
+        ModpackCompatWarningDialog(
+            onDismiss = { pendingCompatInstall = null },
+            onConfirm = {
+                pendingCompatInstall = null
                 startModpackInstall(ver, name)
             }
         )

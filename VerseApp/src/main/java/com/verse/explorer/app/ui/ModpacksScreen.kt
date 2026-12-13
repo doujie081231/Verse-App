@@ -47,7 +47,13 @@ fun ModpacksScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     val loaders = listOf("全部", "Fabric", "Forge", "NeoForge", "Quilt", "Vanilla")
-    val versions = rememberMcVersionFilterOptions(leading = listOf("全部"))
+    // 完整版本清单（同 ModsScreen）：整合包以前只写死到大版本号，新版本整合包筛不出来
+    var versions by remember {
+        mutableStateOf(listOf("全部") + com.verse.explorer.app.game.GameVersionOptions.cachedOrFallback(context))
+    }
+    LaunchedEffect(Unit) {
+        versions = listOf("全部") + com.verse.explorer.app.game.GameVersionOptions.load(context)
+    }
 
     Box(
         modifier = Modifier

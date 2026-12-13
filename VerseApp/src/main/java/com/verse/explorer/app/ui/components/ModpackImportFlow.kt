@@ -44,6 +44,8 @@ fun ModpackImportFlow(
     var pendingFile by remember { mutableStateOf<File?>(null) }
     var defaultName by remember { mutableStateOf("") }
     var showNamingDialog by remember { mutableStateOf(false) }
+    /** 命名确认后待「兼容性提示」放行才真正开始安装的名字 */
+    var pendingCompatName by remember { mutableStateOf<String?>(null) }
 
     // 安装状态（复用 ModpackInstallUiState 归并逻辑 + ModpackInstallDialog UI）
     var modpackState by remember { mutableStateOf(ModpackInstallUiState()) }
@@ -208,6 +210,22 @@ fun ModpackImportFlow(
             },
             onConfirm = { name ->
                 showNamingDialog = false
+                // 先过一遍「整合包为电脑制作」的提示，确认后再装
+                pendingCompatName = name
+            }
+        )
+    }
+
+    // ===== 整合包兼容性提示（对齐 ZL2：确认即装，取消则放弃并清理缓存包）=====
+    pendingCompatName?.let { name ->
+        ModpackCompatWarningDialog(
+            onDismiss = {
+                pendingCompatName = null
+                pendingFile?.let { cleanupZip(it) }
+                pendingFile = null
+            },
+            onConfirm = {
+                pendingCompatName = null
                 startInstall(name)
             }
         )

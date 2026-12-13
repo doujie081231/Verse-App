@@ -108,14 +108,13 @@ fun ConsoleScreen(navController: NavHostController) {
     var captchaId by remember { mutableStateOf("") }
     var captchaSvg by remember { mutableStateOf("") }
     var captchaInput by remember { mutableStateOf("") }
-    var signKey by remember { mutableStateOf("") }
     var captchaLoading by remember { mutableStateOf(true) }
 
     // 自动收集的日志附件
     var autoLogFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var logsLoading by remember { mutableStateOf(false) }
 
-    // 刷新验证码 + 签名密钥
+    // 刷新验证码
     fun refreshCaptcha() {
         captchaLoading = true
         scope.launch(Dispatchers.IO) {
@@ -134,13 +133,6 @@ fun ConsoleScreen(navController: NavHostController) {
                 }
             }
             withContext(Dispatchers.Main) { captchaLoading = false }
-            // 签名密钥只取一次
-            if (signKey.isBlank()) {
-                runCatching {
-                    val key = FeedbackRepository.fetchSignKey()
-                    withContext(Dispatchers.Main) { signKey = key }
-                }.onFailure { }
-            }
         }
     }
 
@@ -254,8 +246,8 @@ fun ConsoleScreen(navController: NavHostController) {
             submitError = error
             return
         }
-        if (captchaId.isBlank() || signKey.isBlank()) {
-            submitError = "验证码与签名信息尚未就绪，请稍后重试"
+        if (captchaId.isBlank()) {
+            submitError = "验证码尚未就绪，请稍后重试"
             refreshCaptcha()
             return
         }
@@ -286,7 +278,6 @@ fun ConsoleScreen(navController: NavHostController) {
                     title = title.trim(),
                     description = detail.trim(),
                     contact = contact.trim(),
-                    signKey = signKey,
                     env = envText,
                     logFiles = autoLogFiles,
                     mediaFiles = media

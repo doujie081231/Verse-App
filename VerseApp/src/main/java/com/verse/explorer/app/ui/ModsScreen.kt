@@ -62,6 +62,8 @@ fun ModsScreen(
     val results by viewModel.results.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
+    /** 数据源：false = Modrinth/CurseForge，true = Rust 版（.hmod 目录/导入） */
+    var rustSource by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
@@ -115,7 +117,17 @@ fun ModsScreen(
     }
 
     val loaders = listOf("自动", "全部", "Fabric", "Forge", "NeoForge", "Quilt")
-    val gameVersions = rememberMcVersionFilterOptions(leading = listOf("自动", "全部"))
+    // 游戏版本筛选项来自官方完整版本清单（GameVersionOptions：缓存 1 天 + 保底），
+    // 不再写死到 1.21，避免新版本模组筛不出来
+    var versionOptions by remember {
+        mutableStateOf(
+            listOf("自动", "全部") + com.verse.explorer.app.game.GameVersionOptions.cachedOrFallback(context)
+        )
+    }
+    LaunchedEffect(Unit) {
+        val full = com.verse.explorer.app.game.GameVersionOptions.load(context)
+        versionOptions = listOf("自动", "全部") + full
+    }
 
     // 「自动」筛选用当前实例的 MC 版本 + 已装加载器
     LaunchedEffect(Unit) {
@@ -140,22 +152,33 @@ fun ModsScreen(
 
             // 搜索与筛选合并为单行；点开筛选时选项列表内联展开把底部顶下去
             // 筛选栏上移贴顶，start 缩进避开左上角悬浮导航钮，给列表腾出更多展示空间
+            // 分类行右侧固定的「Rust 版」源切换：点一下整块列表换成 .hmod 目录
+            val rustTrailing: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? =
+                if (horizonInstalled) {
+                    { RustSourceToggle(active = rustSource) { rustSource = !rustSource } }
+                } else {
+                    null
+                }
             PcCompactFilterBar(
                 selects = listOf(
                     PcFilterSelect(uiState.selectedLoader, loaders.map { it to it }) { viewModel.setSelectedLoader(it) },
-                    PcFilterSelect(uiState.selectedVersion, gameVersions.map { it to it }) { viewModel.setSelectedVersion(it) },
+                    PcFilterSelect(uiState.selectedVersion, versionOptions.map { it to it }) { viewModel.setSelectedVersion(it) },
                     PcFilterSelect(uiState.selectedSource, listOf("" to "全部", "modrinth" to "Modrinth", "curseforge" to "CurseForge")) { viewModel.setSelectedSource(it) }
                 ),
-                modifier = Modifier.fillMaxWidth().navButtonAvoid()
-            ) {
-                PcCompactSearchField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = "搜索模组...",
-                    onSearch = { viewModel.search(searchQuery) },
-                    modifier = Modifier.weight(1.2f)
-                )
-            }
+                modifier = Modifier.fillMaxWidth().navButtonAvoid(),
+                trailing = rustTrailing,
+                // leading 必须命名传入：它是最后一个参数，尾随 lambda 会与已命名的
+                // trailing 抢占同一位置，编译器报 "Too many arguments"
+                leading = {
+                    PcCompactSearchField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "搜索模组...",
+                        onSearch = { viewModel.search(searchQuery) },
+                        modifier = Modifier.weight(1.2f)
+                    )
+                }
+            )
 
             Spacer(modifier = Modifier.height(4.dp))
 
@@ -192,69 +215,19 @@ fun ModsScreen(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // Rust 版的模组入口：在线目录可用就给「在线目录」，不可用就只留导入
-            if (horizonInstalled) {
-                val online = registryState as? RegistryState.Available
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = VerseColors.PcOrange.copy(alpha = 0.10f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp, VerseColors.PcOrange.copy(alpha = 0.30f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Info, null, Modifier.size(13.dp), VerseColors.PcOrange)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = when {
-                                online != null ->
-                                    "在线目录可用，共 ${online.projects.size} 个 .hmod 模组"
-                                registryState is RegistryState.Checking ->
-                                    "正在检查在线目录…"
-                                else ->
-                                    "在线目录暂不可用，请下载 .hmod 后导入"
-                            },
-                            fontSize = 10.sp,
-                            color = VerseColors.PcTextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        if (online != null) {
-                            Text(
-                                text = "在线目录",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = VerseColors.PcOrange,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(VerseColors.PcOrange.copy(alpha = 0.18f))
-                                    .clickable { showRegistry = true }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(
-                            text = "导入 .hmod",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = VerseColors.PcOrange,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(VerseColors.PcOrange.copy(alpha = 0.18f))
-                                .clickable { importLauncher.launch(arrayOf("*/*")) }
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-            }
 
+            // Rust 版数据源：整块列表替换为 .hmod 目录，分类栏按钮负责切换
+            if (rustSource) {
+                RustModSource(
+                    state = registryState,
+                    onRetry = {
+                        registryState = RegistryState.Checking
+                        scope.launch { registryState = HorizonRegistry.probe(context, force = true) }
+                    },
+                    onImport = { importLauncher.launch(arrayOf("*/*")) },
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
             val display = if (favOnly) favHits else results
             when {
                 uiState.isLoading && results.isEmpty() -> {
@@ -338,6 +311,7 @@ fun ModsScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -352,6 +326,24 @@ fun ModsScreen(
         )
     }
     }
+
+/** 分类行右侧的「Rust 版」源切换按钮（固定，不随分类横向滚动） */
+@Composable
+private fun RustSourceToggle(active: Boolean, onClick: () -> Unit) {
+    Text(
+        text = "Rust 版",
+        fontSize = 11.sp,
+        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (active) VerseColors.PcOrange else VerseColors.PcTextSecondary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(
+                if (active) VerseColors.PcOrange.copy(alpha = 0.18f) else VerseColors.PcBgTertiary
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 9.dp, vertical = 6.dp)
+    )
+}
 
 @Composable
 private fun ModListItem(

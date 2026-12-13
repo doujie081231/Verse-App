@@ -81,19 +81,21 @@ public class LibFilter {
                 continue;
             // jinput-platform / twitch-platform 是 LWJGL2 的输入与直播依赖，Android 上由 FCL 输入桥取代
             if (!library.getName().contains("jinput-platform") && !library.getName().contains("twitch-platform")) {
-                String[] version = library.getName().split(":")[2].split("\\.");
-                if (library.getArtifactId().equals("asm-all") && Integer.parseInt(version[0]) < 5) {
+                // Mojang 自编译依赖会带后缀（如 jna 5.19.1-mojang），逐段取前导数字，
+                // 避免 Integer.parseInt("19-mojang") 直接抛异常导致整条版本解析失败
+                int[] semver = parseSemver(library.getName());
+                if (library.getArtifactId().equals("asm-all") && semver[0] < 5) {
                     // asm < 5 无法解析 Java 17 的 class 文件，替换为 5.0.4
                     newLibraries.add(ASM_ALL_5_0_4);
                 } else if (library.getName().startsWith("net.java.dev.jna:jna:")) {
-                    if (Integer.parseInt(version[0]) >= 5 && Integer.parseInt(version[1]) >= 13) {
+                    if (semver[0] >= 5 && semver[1] >= 13) {
                         newLibraries.add(library);
                     } else {
                         // jna < 5.13 不兼容新版 Android，替换为 5.13.0
                         newLibraries.add(JNA_5_13);
                     }
                 } else if (library.getName().startsWith("com.github.oshi:oshi-core:")) {
-                    if (Integer.parseInt(version[0]) != 6 || Integer.parseInt(version[1]) != 2) {
+                    if (semver[0] != 6 || semver[1] != 2) {
                         newLibraries.add(library);
                     } else {
                         // oshi-core 6.2 在 Android 上获取系统信息异常，替换为 6.3.0
@@ -105,6 +107,29 @@ public class LibFilter {
             }
         }
         return newLibraries;
+    }
+
+    /**
+     * 取坐标里的主/次版本号（major、minor）。段数不足或非数字时按 0 处理，绝不抛异常。
+     */
+    private static int[] parseSemver(String coordinate) {
+        String[] parts = coordinate.split(":");
+        if (parts.length < 3) return new int[]{0, 0};
+        String[] segments = parts[2].split("\\.");
+        return new int[]{leadingInt(segments, 0), leadingInt(segments, 1)};
+    }
+
+    private static int leadingInt(String[] segments, int index) {
+        if (index >= segments.length) return 0;
+        String segment = segments[index];
+        int end = 0;
+        while (end < segment.length() && Character.isDigit(segment.charAt(end))) end++;
+        if (end == 0) return 0;
+        try {
+            return Integer.parseInt(segment.substring(0, end));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
 }

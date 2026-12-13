@@ -1,6 +1,7 @@
 package com.verse.explorer.app.game
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -35,25 +36,28 @@ class NativesAbiPolicyTest {
     }
 
     @Test
-    fun arm64JnaEntries_haveAndroidFirst() {
+    fun arm64JnaEntries_androidOnly() {
         assertEquals(
-            listOf(
-                "com/sun/jna/android-aarch64/libjnidispatch.so",
-                "com/sun/jna/linux-aarch64/libjnidispatch.so"
-            ),
+            listOf("com/sun/jna/android-aarch64/libjnidispatch.so"),
             NativesAbiPolicy.jnaEntries("arm64-v8a")
         )
     }
 
     @Test
-    fun x86_64JnaEntries_includeAllFallbacks() {
+    fun x86_64JnaEntries_androidOnly() {
         assertEquals(
-            listOf(
-                "com/sun/jna/android-x86-64/libjnidispatch.so",
-                "com/sun/jna/linux-x86-64/libjnidispatch.so",
-                "com/sun/jna/linux-amd64/libjnidispatch.so"
-            ),
+            listOf("com/sun/jna/android-x86-64/libjnidispatch.so"),
             NativesAbiPolicy.jnaEntries("x86_64")
         )
+    }
+
+    /** 回归保护：任何 ABI 都不得回退到 glibc 链接的 linux 产物（会让 JNA 报 libc.so.6 缺失） */
+    @Test
+    fun jnaEntries_neverFallBackToGlibc() {
+        for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64", "unknown")) {
+            for (entry in NativesAbiPolicy.jnaEntries(abi)) {
+                assertTrue("$abi -> $entry", entry.contains("/android-"))
+            }
+        }
     }
 }

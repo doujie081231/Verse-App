@@ -77,6 +77,36 @@ public class DefaultLauncher extends Launcher {
     public DefaultLauncher(Context context, GameRepository repository, Version version, AuthInfo authInfo, LaunchOptions options) {
         super(context, repository, version, authInfo, options);
         resolveLwjglVersionFromLibraries();
+        resolveJnaVersionFromLibraries();
+    }
+
+    /**
+     * 从版本 libraries 解析 JNA 版本（对齐 FCL f1ecbf17）。
+     *
+     * 26.4-pre-3 起 Mojang 改用自编译 JNA，版本号带 `-mojang` 后缀（如 5.19.1-mojang）；
+     * 其 Android 端 so 与上游同版本，必须剥掉后缀才能命中按版本号部署的 natives 目录。
+     * 只有 `jna/<版本>/libjnidispatch.so` 确实存在时才启用（否则指向空目录会让 JNA
+     * 退回 classpath 抽取 glibc 产物）；不存在就保持 null，走默认 jna 目录或 APK natives。
+     */
+    private void resolveJnaVersionFromLibraries() {
+        for (com.verse.explorer.launcher.fcl.game.Library library : version.getLibraries()) {
+            String name = library.getName();
+            if (name == null || !name.startsWith("net.java.dev.jna:jna:")) {
+                continue;
+            }
+            String raw = library.getVersion();
+            if (raw == null || raw.isEmpty()) {
+                return;
+            }
+            String base = raw.contains("-") ? raw.substring(0, raw.indexOf('-')) : raw;
+            File dir = new File(FCLPath.JNA_PATH, base);
+            if (new File(dir, "libjnidispatch.so").isFile()) {
+                setJnaVersion(base);
+            } else {
+                setJnaVersion(null);
+            }
+            return;
+        }
     }
 
     /**
@@ -85,12 +115,19 @@ public class DefaultLauncher extends Launcher {
      */
     private void resolveLwjglVersionFromLibraries() {
         String detected = null;
+        // 比较用归一化后的数字主干（26.4 的 3.4.3-mojang 直接比会被判成低于 3.4.1）
+        String detectedNorm = null;
         for (com.verse.explorer.launcher.fcl.game.Library library : version.getLibraries()) {
             String name = library.getName();
             if (name.startsWith("org.lwjgl:lwjgl:") || name.startsWith("org.lwjgl.lwjgl:lwjgl:")) {
-                String v = library.getVersion();
-                if (detected == null || GameVersionNumber.compare(v, detected) > 0) {
-                    detected = v;
+                String raw = library.getVersion();
+                String norm = LwjglVersionPolicy.numeric(raw);
+                if (norm == null) {
+                    continue;
+                }
+                if (detectedNorm == null || GameVersionNumber.compare(norm, detectedNorm) > 0) {
+                    detected = raw;
+                    detectedNorm = norm;
                 }
             }
         }
@@ -256,15 +293,17 @@ public class DefaultLauncher extends Launcher {
         if (jnaVersion != null && !jnaVersion.isEmpty()) {
             libJna = new File(libJna, jnaVersion);
         }
-        // 运行目录存在但 libjnidispatch.so 缺失/损坏时，回退到 APK 自带 native 库目录，
-        // 避免 1.7.1 上因空文件或旧版 native 导致 JNA 加载失败。
-        File jnaNative = new File(libJna, "libjnidispatch.so");
-        String jnaBootPath = libJna.getAbsolutePath();
-        if (!jnaNative.isFile() || jnaNative.length() <= 1024) {
-            File appNativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
-            if (new File(appNativeDir, "libjnidispatch.so").isFile()) {
-                jnaBootPath = appNativeDir.getAbsolutePath();
-            }
+        // 只有目录里确实存在 libjnidispatch.so 时才指向它：目录存在但缺 so 时 JNA 会退到
+        // classpath 抽取，而通用 jna.jar 内是 glibc 版，加载即报 libc.so.6 not found
+        File jnaDispatch = new File(libJna, "libjnidispatch.so");
+        String jnaBootPath;
+        if (jnaDispatch.isFile() && jnaDispatch.length() > 1024) {
+            jnaBootPath = libJna.getAbsolutePath();
+        } else {
+            File apkJnaDispatch = new File(context.getApplicationInfo().nativeLibraryDir, "libjnidispatch.so");
+            jnaBootPath = apkJnaDispatch.isFile()
+                    ? context.getApplicationInfo().nativeLibraryDir
+                    : libJna.getAbsolutePath();
         }
         res.addDefault("-Djna.boot.library.path=", jnaBootPath);
 
@@ -603,6 +642,8 @@ public class DefaultLauncher extends Launcher {
         // 文件级诊断日志：launch() 崩溃在 JVM 创建前的 native 层时（进程被杀），
         // VerseLogger/launch.log 也不可写，只能靠这个独立文件定位逐步崩溃点。
         diag("launch() begin");
+        diag("lwjgl stack=" + lwjglVersion + " (dir=" + getLwjglDir() + ", exists="
+                + new java.io.File(getLwjglDir()).isDirectory() + ", useLwjglX=" + useLwjglX + ")");
         Log.i("DefaultLauncher", "[launch-step] generateCommandLine ...");
         final CommandBuilder command = generateCommandLine();
         diag("generateCommandLine ok");

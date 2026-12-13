@@ -205,6 +205,7 @@ class GameInstaller(private val context: Context) {
         installName: String = version.id,
         loaderType: String? = null,
         loaderVersion: String? = null,
+        extraMods: List<ExtraModFile> = emptyList(),
         progressCallback: (InstallProgress) -> Unit
     ): Boolean {
         return withContext(Dispatchers.IO) {
@@ -544,6 +545,50 @@ class GameInstaller(private val context: Context) {
                     )
                     loaderResult.getOrThrow()
                     progressCallback(InstallProgress(InstallStage.DOWNLOADING_LIBRARIES, "$loaderType 安装完成", 0.98f))
+                }
+
+                // 附加模组（如 Fabric API）：与 ZL2 一致，下载到本实例的 mods 目录。
+                // 目录判定复用启动链路同一套隔离语义（usesGlobal || isolateGameDir → versions/<id>/mods）。
+                if (extraMods.isNotEmpty()) {
+                    val isolated = runCatching {
+                        val s = com.verse.explorer.core.data.VersionSettingsRepository(context)
+                            .getVersionSettings(installId)
+                        s.usesGlobal || s.isolateGameDir
+                    }.getOrDefault(true)
+                    val modsDir = if (isolated) File(File(versionsDir, installId), "mods") else File(gameDir, "mods")
+                    modsDir.mkdirs()
+                    extraMods.forEachIndexed { index, mod ->
+                        checkCancelled()
+                        val label = mod.label.ifBlank { mod.fileName }
+                        progressCallback(InstallProgress(
+                            InstallStage.DOWNLOADING_LIBRARIES,
+                            "下载 $label...",
+                            0.98f,
+                            currentFile = mod.fileName
+                        ))
+                        val target = File(modsDir, mod.fileName)
+                        try {
+                            downloadFileWithProgress(
+                                url = mod.url,
+                                targetFile = target,
+                                expectedSha1 = mod.sha1.takeIf { it.isNotBlank() }
+                            ) { p, message ->
+                                progressCallback(InstallProgress(
+                                    InstallStage.DOWNLOADING_LIBRARIES,
+                                    "$label $message",
+                                    0.98f + 0.015f * ((index + p.coerceIn(0f, 1f)) / extraMods.size),
+                                    currentFile = mod.fileName
+                                ))
+                            }
+                            com.verse.explorer.core.log.DownloadLog.version("附加模组已安装: $label -> ${target.absolutePath}")
+                        } catch (e: Exception) {
+                            // 附加模组失败不回滚整个版本：实例本体可用，用户可手动补装
+                            com.verse.explorer.core.log.DownloadLog.version(
+                                "附加模组下载失败: $label — ${e.javaClass.simpleName}: ${e.message}"
+                            )
+                            Log.w("GameInstaller", "extra mod failed: $label", e)
+                        }
+                    }
                 }
 
                 // 落盘校验：目录/权限异常时下载阶段可能全部「成功」但文件没留在磁盘上，

@@ -35,6 +35,27 @@ class LwjglVersionPolicyTest {
         )
     }
 
+    /**
+     * 26.4 实机崩溃回归：Mojang 自编译版本号带 `-mojang` 后缀。
+     * 直接比较会被 GameVersionNumber 判成 Simple < Release，错落 3.3.3 栈，
+     * 26.4 于是 ClassNotFoundException: org.lwjgl.sdl.SDL。
+     */
+    @Test
+    fun lwjgl343Mojang_uses341Stack() {
+        assertEquals(
+            LwjglVersionPolicy.Selection("3.4.1", useLwjglX = false),
+            LwjglVersionPolicy.select("3.4.3-mojang")
+        )
+    }
+
+    @Test
+    fun numeric_stripsQualifier() {
+        assertEquals("3.4.3", LwjglVersionPolicy.numeric("3.4.3-mojang"))
+        assertEquals("3.4.3", LwjglVersionPolicy.numeric("3.4.3+build"))
+        assertEquals(null, LwjglVersionPolicy.numeric(null))
+        assertEquals(null, LwjglVersionPolicy.numeric("  "))
+    }
+
     @Test
     fun lwjgl294_uses333StackWithCompat() {
         assertEquals(

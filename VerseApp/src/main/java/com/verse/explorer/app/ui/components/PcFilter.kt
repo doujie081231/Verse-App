@@ -100,7 +100,9 @@ data class PcFilterSelect(
 fun PcCompactFilterBar(
     selects: List<PcFilterSelect>,
     modifier: Modifier = Modifier,
-    leading: (@Composable RowScope.() -> Unit)? = null
+    leading: (@Composable RowScope.() -> Unit)? = null,
+    /** 分类行右侧固定按钮（不随分类横向滚动），如模组页的「Rust 版」源切换 */
+    trailing: (@Composable RowScope.() -> Unit)? = null
 ) {
     var expandedIndex by remember { mutableStateOf(-1) }
     Column(modifier = modifier) {
@@ -116,43 +118,54 @@ fun PcCompactFilterBar(
             Spacer(Modifier.height(6.dp))
         }
         Row(
-            // 不按权重平分：导航条占掉右侧后，平分会把每个筛选项压窄、下拉菜单跟着变窄。
-            // 改为固有宽度 + 横向滚动，位置不够时滚动而不是压缩
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            selects.forEachIndexed { index, sel ->
-                val displayText = sel.options.find { it.first == sel.value }?.second ?: sel.value
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = VerseColors.PcBgTertiary,
-                    border = BorderStroke(1.dp, VerseColors.PcBorder),
-                    modifier = Modifier
-                        .widthIn(min = 104.dp)
-                        .clickable { expandedIndex = if (expandedIndex == index) -1 else index }
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+            Row(
+                // 不按权重平分：导航条占掉右侧后，平分会把每个筛选项压窄、下拉菜单跟着变窄。
+                // 改为固有宽度 + 横向滚动，位置不够时滚动而不是压缩；trailing 固定在滚动区之外
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                selects.forEachIndexed { index, sel ->
+                    val displayText = sel.options.find { it.first == sel.value }?.second ?: sel.value
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = VerseColors.PcBgTertiary,
+                        border = BorderStroke(1.dp, VerseColors.PcBorder),
+                        modifier = Modifier
+                            .widthIn(min = 104.dp)
+                            .clickable { expandedIndex = if (expandedIndex == index) -1 else index }
                     ) {
-                        Text(
-                            displayText,
-                            fontSize = 12.sp,
-                            color = VerseColors.PcTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            Icons.Filled.ArrowDropDown,
-                            null,
-                            Modifier.size(16.dp),
-                            tint = VerseColors.PcTextMuted
-                        )
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                displayText,
+                                fontSize = 12.sp,
+                                color = VerseColors.PcTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                Icons.Filled.ArrowDropDown,
+                                null,
+                                Modifier.size(16.dp),
+                                tint = VerseColors.PcTextMuted
+                            )
+                        }
                     }
                 }
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(6.dp))
+                trailing()
             }
         }
         AnimatedVisibility(visible = expandedIndex >= 0) {

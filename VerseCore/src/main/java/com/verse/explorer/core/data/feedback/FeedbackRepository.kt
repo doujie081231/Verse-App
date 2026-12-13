@@ -150,8 +150,12 @@ object FeedbackRepository {
     }
 
     /**
-     * 提交反馈：multipart POST + 验证码 + HMAC 签名 + nonce 防重放。
+     * 提交反馈：multipart POST + 验证码 + nonce/ts 防重放。
      * 返回 null 表示成功；否则返回错误信息（含每日 429 提示）。
+     *
+     * 2026-12 起站点不再下发签名密钥（`/api/feedback/signinfo` 已移除），也不校验 HMAC；
+     * 客户端不能再等 key，否则 signKey 恒为空、提交被本地拦下（表现为提示签名信息未就绪）。
+     * 现网的真实防线是图形验证码（一次性，5 分钟）与同 IP 每日提交上限。
      */
     suspend fun submitFeedback(
         captchaId: String,
@@ -161,7 +165,6 @@ object FeedbackRepository {
         title: String,
         description: String,
         contact: String,
-        signKey: String,
         env: String,
         logFiles: List<File>,
         mediaFiles: List<Pair<String, ByteArray>>
@@ -171,11 +174,6 @@ object FeedbackRepository {
         // 站点按 client 区分来源（仅接受「手机端」/「versepc2」），安卓端固定上报手机端
         val clientName = "手机端"
         val desc = description + if (env.isNotBlank()) "\n\n【环境信息】$env" else ""
-
-        val payload = listOf(
-            "verse-feedback-v1", captchaId, nonce, ts, clientName, categoryLabel, title, desc
-        )
-        val sig = FeedbackCrypto.hmacSha256Hex(signKey, payload.joinToString("|"))
 
         // 表单字段（附件在 post 里按预算追加，重试时可以换更小的附件集）
         val fields = listOf(
@@ -187,8 +185,7 @@ object FeedbackRepository {
             "captchaId" to captchaId,
             "captchaAnswer" to captchaInput,
             "nonce" to nonce,
-            "ts" to ts,
-            "sig" to sig
+            "ts" to ts
         )
 
         val attachments = buildAttachments(logFiles, mediaFiles)

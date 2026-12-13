@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -351,8 +353,68 @@ object ModrinthApi {
         parsed
     }
 
-    suspend fun getTagCategories(useMirror: Boolean = true): List<ModrinthCategory> = withContext(Dispatchers.IO) {
-        val body = fetchWithMirror("/tag/category", useMirror, 60_000)
+    /**
+     * 批量用文件 SHA1 反查 Modrinth 版本（POST /version_files）。
+     *
+     * 用途：判断「本地已装的模组是不是某个项目」。按文件名/ModID 判会漏判——
+     * Modrinth 的项目 slug 与 jar 里 fabric.mod.json 的 id 经常不是一个词
+     * （例如项目 architectury-api、modid architectury），于是「已装的前置仍然被推荐」。
+     * 这里用文件哈希换回权威的 project_id，跟依赖项的项目 id 是同一套键。
+     *
+     * @return sha1(小写) -> projectId，只包含匹配成功的项
+     */
+    suspend fun getProjectIdsBySha1(
+        hashes: List<String>,
+        useMirror: Boolean = true
+    ): Map<String, String> = withContext(Dispatchers.IO) {
+        if (hashes.isEmpty()) return@withContext emptyMap()
+        val payload = gson.toJson(mapOf("hashes" to hashes, "algorithm" to "sha1"))
+        val officialUrl = "$MODRINTH_API/version_files"
+        val mirrorUrl = "$MODRINTH_API_MIRROR/version_files"
+        val steps = if (useMirror && MirrorCircuitBreaker.isAvailable()) {
+            listOf(Pair(mirrorUrl, 8_000L), Pair(officialUrl, 12_000L), Pair(officialUrl, 20_000L))
+        } else {
+            listOf(Pair(officialUrl, 12_000L), Pair(officialUrl, 20_000L))
+        }
+        var lastError: Exception? = null
+        for ((url, timeoutMs) in steps) {
+            val isMirror = url.startsWith(MODRINTH_API_MIRROR)
+            try {
+                val httpClient = client.newBuilder()
+                    .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                    .build()
+                val request = Request.Builder()
+                    .url(url)
+                    .post(payload.toRequestBody("application/json".toMediaType()))
+                    .header("User-Agent", "VerseExplorerX/1.0")
+                    .header("Accept", "application/json")
+                    .build()
+                httpClient.newCall(request).execute().use { response ->
+                    val body = response.body?.string() ?: throw Exception("Empty response")
+                    if (!response.isSuccessful) {
+                        if (isMirror) MirrorCircuitBreaker.mirrorFailed()
+                        lastError = Exception("HTTP ${response.code} for $url")
+                        return@use
+                    }
+                    if (isMirror) MirrorCircuitBreaker.mirrorSuccess()
+                    val type = object : com.google.gson.reflect.TypeToken<Map<String, ModrinthVersion>>() {}.type
+                    val parsed: Map<String, ModrinthVersion>? = gson.fromJson(body, type)
+                    return@withContext parsed.orEmpty()
+                        .mapNotNull { (hash, version) ->
+                            val pid = version.projectId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                            hash.lowercase() to pid
+                        }
+                        .toMap()
+                }
+            } catch (e: Exception) {
+                if (isMirror) MirrorCircuitBreaker.mirrorFailed()
+                lastError = e
+            }
+        }
+        throw lastError ?: Exception("version_files lookup failed")
+    }
+
+    suspend fun getTagCategories(useMirror: Boolean = true): List<ModrinthCategory> = withContext(Dispatchers.IO) {        val body = fetchWithMirror("/tag/category", useMirror, 60_000)
         val listType = object : com.google.gson.reflect.TypeToken<List<ModrinthCategory>>() {}.type
         gson.fromJson(body, listType)
     }
