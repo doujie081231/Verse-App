@@ -44,6 +44,11 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
+      - name: Increase Gradle heap
+        run: |
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
+
       - name: Build arm64 release
         run: |
           chmod +x gradlew
