@@ -133,10 +133,12 @@ fun ModDetailScreen(
     var isLoading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var selectedVersion by remember { mutableStateOf<ResourceVersion?>(null) }
+    // 用户是否亲手点过某个版本；点过之后就不再让自动预选覆盖他的选择
+    var versionPickedByUser by remember(projectId, source) { mutableStateOf(false) }
     var retryCount by remember { mutableStateOf(0) }
 
-    // 前置依赖：只取「当前选中的那个版本文件」自己声明的依赖（对齐 ZL2
-    // `PlatformVersion.platformDependencies()`）。旧实现把整页所有版本的依赖摊平再按项目去重，
+    // 前置依赖：只取「当前选中的那个版本文件」自己声明的依赖。
+    // 旧实现把整页所有版本的依赖摊平再按项目去重，
     // 结果把老版本/其他加载器版本才需要的前置也列了出来（用户反馈「推荐了并不需要的前置」）。
     val deps = remember(versions, selectedVersion) {
         val ver = selectedVersion
@@ -161,6 +163,9 @@ fun ModDetailScreen(
 
     var detailTab by remember { mutableStateOf("description") }
     var versionFilter by remember { mutableStateOf("") }
+    // 版本栏顶部筛选
+    var onlyRelease by remember { mutableStateOf(false) }
+    var mcSearch by remember { mutableStateOf("") }
     // 版本标签分组方式：按大版本聚合、老版本折叠（渐进退化，见 computeVersionTabs）
     var versionGroupByDrop by remember { mutableStateOf(false) }
     var versionGroupFoldOld by remember { mutableStateOf(false) }
@@ -187,7 +192,7 @@ fun ModDetailScreen(
     val modpackInstalling by ModpackInstallSession.installing.collectAsState()
     val downloading = hasRunningDownload || modpackInstalling
 
-    // 安装对话框（对齐 ZL2）：左侧依赖清单 + 右侧游戏版本，确认后一起安装
+    // 安装对话框：左侧依赖清单 + 右侧游戏版本，确认后一起安装
     var showInstallDialog by remember { mutableStateOf(false) }
     var showNoVersionsWarning by remember { mutableStateOf(false) }
     var installDependencyItems by remember { mutableStateOf<List<InstallDependencyItem>>(emptyList()) }
@@ -338,6 +343,7 @@ fun ModDetailScreen(
         versions = emptyList()
         versionsError = null
         selectedVersion = null
+        versionPickedByUser = false
         downloadDone = false
         downloadError = null
         versionFilter = ""
@@ -579,7 +585,7 @@ fun ModDetailScreen(
     /**
      * 解析安装对话框里的依赖清单。
      *
-     * 依赖来源**只取当前选中的那个版本**自己的 dependencies（ZL2 同做法）。
+     * 依赖来源**只取当前选中的那个版本**自己的 dependencies。
      * 旧实现在该版本没有标注时回退到「整页聚合清单」，于是把别的版本才需要的前置也拉进来，
      * 用户看到的就是「所有版本的前置都被推荐了」——这里不再回退。
      *
@@ -650,7 +656,7 @@ fun ModDetailScreen(
      * 就会按这个 Fabric 版本的依赖去下一个 `fabric-api`（1.6.6 反馈「下载 neo 模组，一键下载
      * 下了个 fabric api」）。这里按实例加载器挑第一个匹配的文件版本，没有匹配时保持原选择。
      *
-     * 对齐 ZL2 `DownloadDialog`：先按游戏版本 + 加载器过滤可下载版本，再让用户选。
+     * 先按游戏版本 + 加载器过滤可下载版本，再让用户选。
      */
     fun alignSelectedVersionToLoader(versionId: String) {
         val filterLoaders = com.verse.explorer.app.game.ModFilterResolver
@@ -673,7 +679,7 @@ fun ModDetailScreen(
     }
 
     /**
-     * 打开安装对话框（对齐 ZL2 `DownloadDialog`）：
+     * 打开安装对话框：
      * 先把依赖项目信息解析好，再一次性展示「依赖清单 + 游戏版本选择」，
      * 确认后才开始下载，避免了「先下载本体、再事后问前置」的两段式交互。
      */
@@ -753,7 +759,7 @@ fun ModDetailScreen(
     }
 
     /**
-     * 安装用户在对话框里勾选的依赖（对齐 ZL2 `downloadDependenciesForVersions`）：
+     * 安装用户在对话框里勾选的依赖：
      * 递归展开前置的前置，去重后逐项提交到下载中心，各自独立进度。
      * 解析不到适配版本的依赖只汇总提示，不阻断其他依赖的安装。
      */
@@ -917,19 +923,22 @@ fun ModDetailScreen(
         )
     }
 
-    // 按当前筛选标签过滤版本
-    // 与标签同一套分组函数，保证「标签上有的版本一定过滤得出来」
-    val filteredVersions = remember(versions, versionFilter, versionGroupByDrop, versionGroupFoldOld) {
-        if (versionFilter.isBlank()) versions
-        else versions.filter { v ->
-            v.gameVersions.any { gv ->
+    // 按当前筛选条件过滤版本：正式版勾选 + MC 版本搜索
+    // 与分组同一套函数，保证「组里有的版本一定过滤得出来」
+    val filteredVersions = remember(versions, versionFilter, versionGroupByDrop, versionGroupFoldOld, onlyRelease, mcSearch) {
+        val q = mcSearch.trim()
+        versions.filter { v ->
+            val tabOk = versionFilter.isBlank() || v.gameVersions.any { gv ->
                 McVersionGroups.groupedName(gv, versionGroupByDrop, versionGroupFoldOld) == versionFilter
             }
+            val releaseOk = !onlyRelease || v.releaseType == "release"
+            val searchOk = q.isEmpty() || v.gameVersions.any { it.contains(q, ignoreCase = true) }
+            tabOk && releaseOk && searchOk
         }
     }
 
 
-    // ===== 版本推荐（对齐 ZL2 VersionInfoMap）=====
+    // ===== 版本推荐=====
     // 当前本地版本：最近使用的那个，用于判断哪一组版本「适配当前版本」
     val currentLocalVersion = remember(installedVersions) {
         installedVersions.firstOrNull { it.id == SettingsRepository.getCustomSetting("last_version") }
@@ -939,22 +948,28 @@ fun ModDetailScreen(
     val adaptLoaders = remember(currentLocalVersion) {
         currentLocalVersion?.loaderHint?.takeIf { it.isNotBlank() }?.let { setOf(it) } ?: emptySet()
     }
-    // 推荐组 = 与当前游戏版本 + 加载器完全匹配的版本（FCL「推荐版本」分类同款）
+    // 推荐组 = 与当前游戏版本 + 加载器完全匹配的版本
     val recommendation = remember(filteredVersions, adaptGameVersion, adaptLoaders) {
         VersionRecommender.recommend(filteredVersions, adaptGameVersion, adaptLoaders)
     }
     val versionGroups = recommendation.others
-    // 默认展开态：适配组展开；一组都不适配时展开第一组，避免整屏全是折叠行
+    // 默认全部折叠：进页面只看到分组头，不铺开一长串版本
     val expandedGroupKeys = remember(recommendation) {
         mutableStateMapOf<String, Boolean>().apply {
-            val hasAdapt = versionGroups.any { it.isAdapt }
-            versionGroups.forEachIndexed { index, group ->
-                put(group.key, group.isAdapt || (!hasAdapt && index == 0))
-            }
+            versionGroups.forEach { group -> put(group.key, false) }
         }
     }
-    // 推荐区默认展开：它就是「最适合你这个版本」的答案
-    var recommendedExpanded by remember(recommendation) { mutableStateOf(true) }
+    // 推荐区同样默认折叠，选中版本由下面的预选逻辑负责
+    var recommendedExpanded by remember(recommendation) { mutableStateOf(false) }
+
+    // 进页面先替用户选好「推荐版本」里最新的那个，安装按钮直接可用；
+    // 用户自己点过某个版本后不再跟随推荐变化
+    val newestRecommendedId = recommendation.recommended?.versions?.firstOrNull()?.id
+    LaunchedEffect(newestRecommendedId, versionPickedByUser) {
+        if (versionPickedByUser) return@LaunchedEffect
+        val newest = recommendation.recommended?.versions?.firstOrNull() ?: return@LaunchedEffect
+        if (selectedVersion?.id != newest.id) selectedVersion = newest
+    }
 
     val typeLabel = when (projectType) {
         "modpack" -> "整合包"
@@ -966,7 +981,13 @@ fun ModDetailScreen(
 
     /** 单个版本卡片（推荐区与分组内共用，避免两处渲染逻辑漂移） */
     @Composable
-    fun VersionRow(version: ResourceVersion, modifier: Modifier = Modifier) {
+    fun VersionRow(
+        version: ResourceVersion,
+        modifier: Modifier = Modifier,
+        dimmed: Boolean = false,
+        /** 在分组容器内：不画自己的卡片底/边，由外层框统一包住 */
+        flat: Boolean = false
+    ) {
         val isSelected = selectedVersion?.id == version.id
         // 选中版本的下载进度来自下载中心条目（任务在应用级协程）
         val centerItem = if (isSelected) {
@@ -977,6 +998,7 @@ fun ModDetailScreen(
             isSelected = isSelected,
             onClick = {
                 selectedVersion = version
+                versionPickedByUser = true
                 if (isSelected && !downloading) beginInstall()
             },
             selected = isSelected && !downloading && !downloadDone,
@@ -994,8 +1016,39 @@ fun ModDetailScreen(
             downloadDone = false,
             downloadError = null,
             onDownload = { beginInstall() },
-            modifier = modifier
+            modifier = modifier,
+            dimmed = dimmed,
+            flat = flat
         )
+    }
+
+    /**
+     * 分组容器里的版本行：少量直接顺序排；
+     * 多时分组的展开高度封顶、内部自己滚，不会一个分组把整屏撑满。
+     */
+    @Composable
+    fun GroupVersionRows(
+        versions: List<ResourceVersion>,
+        row: @Composable (ResourceVersion) -> Unit
+    ) {
+        if (versions.size <= 8) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                versions.forEach { row(it) }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+            ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(versions, key = { it.id }) { row(it) }
+                }
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1023,100 +1076,29 @@ fun ModDetailScreen(
             project != null -> {
                 val proj = project!!
                 Column(modifier = Modifier.fillMaxSize()) {
+                    // 顶栏只留返回与操作：图标/标题/简介已移入右栏信息卡，避免同一身份写两遍
+                    var isFav by remember(proj.id) {
+                        mutableStateOf(FavoritesRepository.isFavorite(context, proj.id, source))
+                    }
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
                             onClick = { try { navController.popBackStack() } catch (_: Exception) {} },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = VerseColors.PcTextPrimary, modifier = Modifier.size(20.dp))
-                        }
-                        // 图标（未加载/无图标时显示灰色底图）
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = VerseColors.PcBgActive,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            if (!proj.iconUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = proj.iconUrl,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            // 汉化名命中时标题显示中文名
-                            val projZh = com.verse.explorer.app.data.ModTranslationMapper.translateBySlug(proj.slug)
-                            Text(
-                                projZh ?: proj.title.ifEmpty { projectId },
-                                color = VerseColors.PcTextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                "返回",
+                                tint = VerseColors.PcTextPrimary,
+                                modifier = Modifier.size(18.dp)
                             )
-                            // 描述 + 统计行合并为一行（移动端不占额外行高；描述截短避免挤占统计区）
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    proj.description.take(24) + if (proj.description.length > 24) "…" else "",
-                                    color = VerseColors.PcTextSecondary,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Text("⬇ ${formatCount(proj.downloads)} ❤ ${formatCount(proj.followers)}",
-                                    fontSize = 11.sp, color = VerseColors.PcTextMuted)
-                                if (proj.dateModified.isNotBlank()) {
-                                    Text("  🕐 ${mdFormatDate(proj.dateModified)}", fontSize = 11.sp, color = VerseColors.PcTextMuted)
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = if (source == "curseforge") VerseColors.PcOrange.copy(alpha = 0.12f) else VerseColors.PcPurple.copy(alpha = 0.12f),
-                                    modifier = Modifier.padding(start = 6.dp)
-                                ) {
-                                    Text(
-                                        sourceLabel,
-                                        color = if (source == "curseforge") VerseColors.PcOrange else VerseColors.PcPurple,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
                         }
-                    }
-
-                    // 版本 tab 下隐藏：版本卡片自带下载按钮，操作栏属描述类操作，为版本列表让出纵向空间
-                    var isFav by remember { mutableStateOf(FavoritesRepository.isFavorite(context, proj.id, source)) }
-                    if (detailTab != "versions") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PcButton(
-                            text = if (selectedVersion == null) "安装" else "安装 ${selectedVersion?.versionNumber ?: ""}",
-                            onClick = { beginInstall() },
-                            variant = PcButtonVariant.PRIMARY,
-                            icon = Icons.Filled.Download,
-                            modifier = Modifier.weight(1f)
-                        )
-                        PcButton(
-                            text = if (isFav) "已收藏" else "收藏",
-                            onClick = {
-                                isFav = FavoritesRepository.toggle(context, proj)
-                                Toast.makeText(context, if (isFav) "已收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
-                            },
-                            variant = if (isFav) PcButtonVariant.PRIMARY else PcButtonVariant.OUTLINE,
-                            icon = Icons.Filled.Favorite
-                        )
-                        PcButton(
-                            text = "打开源",
+                        Spacer(Modifier.width(4.dp))
+                        Text(typeLabel, color = VerseColors.PcTextMuted, fontSize = 11.sp)
+                        Spacer(Modifier.weight(1f))
+                        IconButton(
                             onClick = {
                                 val url = proj.sourceUrl.ifBlank { null }
                                 if (url != null) {
@@ -1129,317 +1111,152 @@ fun ModDetailScreen(
                                     Toast.makeText(context, "该资源未提供源码链接", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            variant = PcButtonVariant.OUTLINE,
-                            icon = Icons.Filled.OpenInNew
-                        )
-                        PcButton(
-                            text = "复制名称",
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.OpenInNew,
+                                "打开源",
+                                tint = VerseColors.PcTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(proj.title))
                                 Toast.makeText(context, "已复制名称", Toast.LENGTH_SHORT).show()
                             },
-                            variant = PcButtonVariant.OUTLINE,
-                            icon = Icons.Filled.ContentCopy
-                        )
-                    }
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.ContentCopy,
+                                "复制名称",
+                                tint = VerseColors.PcTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
 
-                    Spacer(Modifier.height(8.dp))
-
-                    // 版本 tab 下隐藏右侧信息栏：版本列表占满全宽（右侧兼容性/分类/链接/
-                    // 详情/许可证属描述类元信息，在浏览版本时是次要内容）
+                    // ===== 两栏：左版本列表、右项目信息卡，都常驻 =====
                     Row(modifier = Modifier.fillMaxSize()) {
-                        // —— 主区 ——
-                        Column(
-                            modifier = Modifier
-                                .then(if (detailTab == "versions") Modifier.fillMaxWidth() else Modifier.weight(1f))
-                                .fillMaxHeight()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                MdTabBtn("description", "描述", detailTab) { detailTab = it }
-                                MdTabBtn("versions", "版本", detailTab) { detailTab = it }
-                                if (proj.gallery.isNotEmpty()) {
-                                    MdTabBtn("gallery", "画廊", detailTab) { detailTab = it }
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
+                        // —— 左栏：版本——
+                        Column(modifier = Modifier.weight(6.5f).fillMaxHeight()) {
+                            MdVersionFilterBar(
+                                onlyRelease = onlyRelease,
+                                onToggleRelease = { onlyRelease = !onlyRelease },
+                                search = mcSearch,
+                                onSearchChange = { mcSearch = it },
+                                count = filteredVersions.size
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = VerseColors.PcBorder)
 
-                            when (detailTab) {
-                                "versions" -> {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState())
-                                            .padding(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        MdVTab("全部", versionFilter == "") { versionFilter = "" }
-                                        versionTabKeys.forEach { key ->
-                                            MdVTab(key, versionFilter == key) { versionFilter = key }
-                                        }
+                            if (recommendation.recommended == null && versionGroups.isEmpty()) {
+                                MdVersionEmpty(
+                                    text = when {
+                                        versionsError != null -> versionsError ?: "版本列表加载失败"
+                                        versions.isEmpty() -> "版本列表为空"
+                                        else -> "该筛选下暂无版本"
+                                    },
+                                    isError = versionsError != null,
+                                    onRetry = if (versionsError != null) {
+                                        { retryCount++ }
+                                    } else {
+                                        null
                                     }
-                                    Spacer(Modifier.height(6.dp))
-                                    LazyColumn(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)
-                                    ) {
-                                        if (recommendation.recommended == null && versionGroups.isEmpty()) {
-                                            item {
-                                                val emptyText: String = when {
-                                                    versionsError != null -> versionsError ?: "版本列表加载失败"
-                                                    versions.isEmpty() -> "版本列表为空"
-                                                    else -> "该筛选下暂无版本"
-                                                }
-                                                Text(
-                                                    emptyText,
-                                                    color = if (versionsError != null) VerseColors.PcRed else VerseColors.PcTextMuted,
-                                                    fontSize = 12.sp,
-                                                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp).padding(horizontal = 8.dp),
-                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                                )
-                                            }
-                                        }
-                                        // ===== 置顶推荐（FCL「推荐版本」分类）：最适合当前游戏版本 + 加载器的版本 =====
-                                        recommendation.recommended?.let { rec ->
-                                            item(key = "recommended") {
-                                                RecommendedVersionHeader(
-                                                    group = rec,
-                                                    expanded = recommendedExpanded,
-                                                    onToggle = { recommendedExpanded = !recommendedExpanded }
-                                                )
-                                            }
-                                            if (recommendedExpanded) {
-                                                items(rec.versions, key = { "rec-${it.id}" }) { version ->
-                                                    VersionRow(
-                                                        version = version,
-                                                        modifier = Modifier.padding(start = 8.dp, top = 3.dp, bottom = 3.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        // ===== 其余按「游戏版本 + 加载器」折叠分组 =====
-                                        versionGroups.forEach { group ->
-                                            item(key = "group-${group.key}") {
-                                                VersionGroupHeader(
-                                                    group = group,
-                                                    expanded = expandedGroupKeys[group.key] == true,
-                                                    onToggle = {
-                                                        expandedGroupKeys[group.key] =
-                                                            expandedGroupKeys[group.key] != true
-                                                    }
-                                                )
-                                            }
-                                            if (expandedGroupKeys[group.key] == true) {
-                                                items(group.versions, key = { "v-${group.key}-${it.id}" }) { version ->
-                                                    VersionRow(
-                                                        version = version,
-                                                        modifier = Modifier.padding(start = 8.dp, top = 3.dp, bottom = 3.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                "gallery" -> {
-                                    LazyColumn(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        items(proj.gallery) { item ->
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .clickable(
-                                                        interactionSource = remember { MutableInteractionSource() },
-                                                        indication = null
-                                                    ) { galleryView = item.url }
-                                            ) {
-                                                AsyncImage(
-                                                    model = item.url,
-                                                    contentDescription = item.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxWidth().height(180.dp).background(VerseColors.PcBgCard)
-                                                )
-                                                if (item.title.isNotBlank()) {
-                                                    Text(
-                                                        item.title,
-                                                        fontSize = 11.sp,
-                                                        color = VerseColors.PcTextMuted,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                else -> {
-                                    LazyColumn(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
-                                    ) {
-                                        // 随页面滚动，不占用固定纵向空间；整合包自带全部依赖，不展示前置模组区块
-                                        if (deps.isNotEmpty() && projectType != "modpack") {
-                                            item {
-                                                Surface(
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    color = VerseColors.PcBgCard,
-                                                    border = BorderStroke(1.dp, VerseColors.PcBorder),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    // 区块限高 + 内部滚动：依赖数量多时不把正文撑爆
-                                                    Column(
-                                                        modifier = Modifier
-                                                            .padding(12.dp)
-                                                            .heightIn(max = 220.dp)
-                                                            .verticalScroll(rememberScrollState())
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Box(
-                                                                modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp)).background(VerseColors.PcYellow.copy(alpha = 0.15f)),
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                Icon(Icons.Filled.Warning, null, Modifier.size(13.dp), VerseColors.PcYellow)
-                                                            }
-                                                            Spacer(Modifier.width(6.dp))
-                                                            Text("前置模组", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = VerseColors.PcTextPrimary)
-                                                            Spacer(Modifier.width(6.dp))
-                                                            Text(
-                                                                "${deps.count { it.type == "required" }} 必需",
-                                                                fontSize = 12.sp,
-                                                                color = VerseColors.PcTextMuted
-                                                            )
-                                                            Spacer(Modifier.weight(1f))
-                                                            PcButton(
-                                                                text = "安装（含前置）",
-                                                                onClick = { beginInstall() },
-                                                                variant = PcButtonVariant.GHOST,
-                                                                icon = Icons.Filled.Download
-                                                            )
-                                                        }
-                                                        Spacer(Modifier.height(6.dp))
-                                                        // 前置模组行：与资源列表行同密度（紧凑单行），不展示描述
-                                                        // 必需 / 可选分开展示（避免可选依赖被当成前置），
-                                                        // 否则可选依赖会被一并当成"前置"塞给用户
-                                                        listOf(
-                                                            "必需" to deps.filter { it.type == "required" },
-                                                            "可选" to deps.filter { it.type == "optional" },
-                                                            "其它" to deps.filter { it.type != "required" && it.type != "optional" }
-                                                        ).forEach { (groupName, group) ->
-                                                            if (group.isEmpty()) return@forEach
-                                                            Text(
-                                                                groupName,
-                                                                fontSize = 11.sp,
-                                                                color = VerseColors.PcTextMuted,
-                                                                modifier = Modifier.padding(top = 2.dp)
-                                                            )
-                                                            group.forEach { dep ->
-                                                            val info = depDetails[dep.projectId]
-                                                            DependencyRow(
-                                                                title = info?.title?.ifEmpty { null } ?: dep.projectId,
-                                                                iconUrl = info?.iconUrl,
-                                                                badge = when (dep.type) {
-                                                                    "required" -> "必需"
-                                                                    "optional" -> "可选"
-                                                                    "incompatible" -> "不兼容"
-                                                                    "embedded" -> "内嵌"
-                                                                    "tool" -> "工具"
-                                                                    "include" -> "包含"
-                                                                    else -> dep.type
-                                                                },
-                                                                badgeColor = when (dep.type) {
-                                                                    "required" -> VerseColors.PcGreen
-                                                                    "optional" -> VerseColors.PcOrange
-                                                                    "incompatible" -> VerseColors.PcRed
-                                                                    else -> VerseColors.PcTextMuted
-                                                                },
-                                                                meta = info?.let { "${formatCount(it.downloads)} 下载" } ?: "",
-                                                                onClick = {
-                                                                    try {
-                                                                        navController.navigate("mod_detail/${dep.projectId}?source=${dep.source}")
-                                                                    } catch (_: Exception) {}
-                                                                }
-                                                            )
-                                                            Spacer(Modifier.height(4.dp))
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                Spacer(Modifier.height(8.dp))
-                                            }
-                                        }
-                                        item {
-                                            if (proj.body.isBlank()) {
-                                                Text(
-                                                    "暂无描述",
-                                                    color = VerseColors.PcTextMuted,
-                                                    fontSize = 12.sp,
-                                                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                                )
-                                            } else {
-                                                MarkdownBody(
-                                                    body = proj.body,
-                                                    textColor = VerseColors.PcTextSecondary,
-                                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // 仅描述/画廊 tab 显示；压缩到 200dp 让主区（描述正文/画廊）占主要宽度
-                        if (detailTab != "versions") {
-                        Column(
-                            modifier = Modifier
-                                .width(200.dp)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState())
-                                .padding(start = 4.dp, end = 12.dp)
-                        ) {
-                            MdSidebarSection("兼容性") {
-                                MdSidebarTags(proj.loaders, emptyAsDash = true)
-                                Spacer(Modifier.height(6.dp))
-                                val gvs = proj.gameVersions
-                                MdSidebarTags(gvs.take(16) + if (gvs.size > 16) listOf("+${gvs.size - 16}") else emptyList(), emptyAsDash = true)
-                            }
-                            MdSidebarSection("分类") {
-                                MdSidebarTags(proj.categories, emptyAsDash = true)
-                            }
-                            MdSidebarSection("链接") {
-                                MdSidebarLinks(
-                                    listOfNotNull(
-                                        if (proj.sourceUrl.isNotBlank()) "源码" to proj.sourceUrl else null,
-                                        if (proj.issuesUrl.isNotBlank()) "问题" to proj.issuesUrl else null,
-                                        if (proj.wikiUrl.isNotBlank()) "Wiki" to proj.wikiUrl else null,
-                                        if (proj.discordUrl.isNotBlank()) "Discord" to proj.discordUrl else null
-                                    )
                                 )
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    // 置顶推荐：最适合当前游戏版本 + 加载器的版本
+                                    recommendation.recommended?.let { rec ->
+                                        item(key = "recommended") {
+                                            VersionGroupCard(
+                                                accent = true,
+                                                expanded = recommendedExpanded,
+                                                header = {
+                                                    RecommendedVersionHeader(
+                                                        group = rec,
+                                                        expanded = recommendedExpanded,
+                                                        onToggle = { recommendedExpanded = !recommendedExpanded }
+                                                    )
+                                                }
+                                            ) {
+                                                GroupVersionRows(rec.versions) { version ->
+                                                    VersionRow(version = version, flat = true)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // 其余按「游戏版本 + 加载器」折叠分组：
+                                    // 头 + 展开的版本装在同一个卡片里，
+                                    // 展开区底色下沉一档，分组和版本才不会长得一样
+                                    versionGroups.forEach { group ->
+                                        item(key = "group-${group.key}") {
+                                            val expanded = expandedGroupKeys[group.key] == true
+                                            VersionGroupCard(
+                                                accent = group.isAdapt,
+                                                expanded = expanded,
+                                                header = {
+                                                    VersionGroupHeader(
+                                                        group = group,
+                                                        expanded = expanded,
+                                                        onToggle = {
+                                                            expandedGroupKeys[group.key] =
+                                                                expandedGroupKeys[group.key] != true
+                                                        }
+                                                    )
+                                                }
+                                            ) {
+                                                GroupVersionRows(group.versions) { version ->
+                                                    VersionRow(version = version, flat = true)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            MdSidebarSection("详情") {
-                                val rows = mutableListOf<Pair<String, String>>()
-                                rows.add("类型" to typeLabel)
-                                rows.add("下载量" to formatCount(proj.downloads))
-                                rows.add("关注数" to formatCount(proj.followers))
-                                if (proj.dateCreated.isNotBlank()) rows.add("创建" to mdFormatDate(proj.dateCreated))
-                                if (proj.dateModified.isNotBlank()) rows.add("更新" to mdFormatDate(proj.dateModified))
-                                rows.forEach { (k, v) -> MdSidebarDetailRow(k, v) }
-                            }
-                            MdSidebarSection("许可证") {
-                                MdSidebarDetailRow("许可证", proj.license.ifBlank { "未知" })
-                            }
-                            Spacer(Modifier.height(12.dp))
                         }
-                        }
+
+                        // —— 右栏：项目信息卡——
+                        MdInfoCard(
+                            modifier = Modifier
+                                .weight(3.5f)
+                                .fillMaxHeight()
+                                .padding(start = 6.dp, end = 12.dp, bottom = 10.dp),
+                            project = proj,
+                            title = com.verse.explorer.app.data.ModTranslationMapper.translateBySlug(proj.slug)
+                                ?: proj.title.ifEmpty { projectId },
+                            typeLabel = typeLabel,
+                            sourceLabel = sourceLabel,
+                            isFavorite = isFav,
+                            onToggleFavorite = {
+                                isFav = FavoritesRepository.toggle(context, proj)
+                                Toast.makeText(
+                                    context,
+                                    if (isFav) "已收藏" else "已取消收藏",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            installLabel = if (selectedVersion == null) {
+                                "安装"
+                            } else {
+                                "安装 ${selectedVersion?.versionNumber ?: ""}"
+                            },
+                            installEnabled = !downloading,
+                            onInstall = { beginInstall() },
+                            deps = deps,
+                            depDetails = depDetails,
+                            showDeps = projectType != "modpack",
+                            onOpenDependency = { dep ->
+                                try {
+                                    navController.navigate("mod_detail/${dep.projectId}?source=${dep.source}")
+                                } catch (_: Exception) {
+                                }
+                            },
+                            onOpenGallery = { url -> galleryView = url }
+                        )
                     }
                 }
             }
@@ -1508,7 +1325,7 @@ fun ModDetailScreen(
                     ?: installableVersions.firstOrNull()?.id
                     ?: if (rustTarget) HorizonLauncher.VERSION_ID else null,
                 dependencies = installDependencyItems,
-                // 点依赖条目 → 打开该前置自己的详情页（与 ZL2 `onDependencyClicked` 一致）
+                // 点依赖条目 → 打开该前置自己的详情页
                 onDependencyClick = { item ->
                     showInstallDialog = false
                     navController.navigate("mod_detail/${item.projectId}?source=${item.source}")
@@ -1577,7 +1394,7 @@ fun ModDetailScreen(
         )
     }
 
-    // ===== 整合包兼容性提示（对齐 ZL2：确认后继续，取消则放弃）=====
+    // ===== 整合包兼容性提示=====
     pendingCompatInstall?.let { (ver, name) ->
         ModpackCompatWarningDialog(
             onDismiss = { pendingCompatInstall = null },

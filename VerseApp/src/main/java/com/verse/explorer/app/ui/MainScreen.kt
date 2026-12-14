@@ -25,6 +25,8 @@ import androidx.navigation.compose.rememberNavController
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.verse.explorer.app.data.AnnouncementRepository
+import com.verse.explorer.app.data.MonthlySponsors
+import com.verse.explorer.app.data.SponsorsRepository
 import com.verse.explorer.app.data.UpdateChecker
 import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.plugin.PluginContributions
@@ -32,6 +34,8 @@ import com.verse.explorer.app.plugin.PluginSlot
 import com.verse.explorer.app.ui.components.AnnouncementDialog
 import com.verse.explorer.app.ui.components.ModpackImportFlow
 import com.verse.explorer.app.ui.components.RoseLoader
+import com.verse.explorer.app.ui.components.SponsorStarMapDialog
+import com.verse.explorer.app.ui.components.SponsorStarNoticeDialog
 import com.verse.explorer.app.ui.components.UpdateDialog
 import com.verse.explorer.app.ui.guide.GuideAnchorRegistry
 import com.verse.explorer.app.ui.guide.GuideAnchors
@@ -161,7 +165,7 @@ fun MainScreen(
         if (guideReplayTick > 0) guideVisible = true
     }
 
-    // 启动时自动检查更新（迁移 ZL2 checkOnAppStart）：
+    // 启动时自动检查更新：
     // 1 小时限速，避免每次启动都请求；启动检查会跳过用户已忽略的版本
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
@@ -194,7 +198,7 @@ fun MainScreen(
             },
             onOpenPan = {
                 runCatching {
-                    // 网盘链接优先用远端配置下发（ZL2 cloud_drive），未配置时回退默认夸克链接
+                    // 网盘链接优先用远端配置下发，未配置时回退默认夸克链接
                     com.verse.explorer.app.util.IntentHelper.openUrl(
                         context,
                         info.cloudDriveUrl ?: UpdateChecker.DEFAULT_CLOUD_DRIVE_URL
@@ -222,6 +226,60 @@ fun MainScreen(
                 notice = null
             }
         )
+    }
+
+    // 上月赞助结算：每月只自动弹一次。启动时先给一条消息弹窗，
+    // 点「查看星图」再进全屏星图——名单不再堆在弹窗里，星图才是主展示面。
+    // 三种启动弹窗不叠在一起：更新最紧急，其次公告，最后才轮到赞助。
+    var sponsorsReport by remember { mutableStateOf<MonthlySponsors?>(null) }
+    var starNoticeVisible by remember { mutableStateOf(false) }
+    var starMapVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val data = SponsorsRepository.load(context) ?: return@LaunchedEffect
+        val last = data.lastMonth
+        if (last.list.isEmpty()) return@LaunchedEffect
+        if (last.month == SponsorsRepository.lastReportMonth(context)) return@LaunchedEffect
+        if (updateInfo != null) return@LaunchedEffect
+        if (notice != null) return@LaunchedEffect
+        sponsorsReport = data
+        starNoticeVisible = true
+    }
+    sponsorsReport?.let { data ->
+        val month = data.lastMonth.month
+        if (starNoticeVisible) {
+            SponsorStarNoticeDialog(
+                month = month,
+                count = data.lastMonth.list.size,
+                onView = {
+                    // 点「查看」即算已读：星图看过就不再重复提醒
+                    SponsorsRepository.markReportShown(context, month)
+                    starNoticeVisible = false
+                    starMapVisible = true
+                },
+                onSupport = {
+                    SponsorsRepository.markReportShown(context, month)
+                    starNoticeVisible = false
+                    runCatching {
+                        com.verse.explorer.app.util.IntentHelper.openUrl(context, SponsorsRepository.SUPPORT_URL)
+                    }
+                },
+                onDismiss = {
+                    SponsorsRepository.markReportShown(context, month)
+                    starNoticeVisible = false
+                }
+            )
+        }
+        if (starMapVisible) {
+            SponsorStarMapDialog(
+                monthly = data,
+                onSupportClick = {
+                    runCatching {
+                        com.verse.explorer.app.util.IntentHelper.openUrl(context, SponsorsRepository.SUPPORT_URL)
+                    }
+                },
+                onDismiss = { starMapVisible = false }
+            )
+        }
     }
 
     // Material 动效库的 SharedAxis 滑动距离（组合层解析一次，过渡 lambda 内不可调用组合函数）

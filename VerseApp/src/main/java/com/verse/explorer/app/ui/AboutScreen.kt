@@ -15,6 +15,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,8 +32,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.verse.explorer.app.BuildConfig
 import com.verse.explorer.app.R
+import com.verse.explorer.app.data.MonthlySponsors
+import com.verse.explorer.app.data.SponsorsRepository
 import com.verse.explorer.app.ui.components.PcCard
+import com.verse.explorer.app.ui.components.SponsorStarMapDialog
 import com.verse.explorer.app.ui.theme.VerseColors
+import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * 与 GPLv3 许可证卡片。
@@ -95,8 +106,16 @@ fun AboutContent() {
         }
     }
 
-    PcCard(title = "版本") {
-        Row(
+    // 赞助名单在进入页面时预取，点击时直接出弹窗；取不到就按需重试一次
+    var sponsors by remember { mutableStateOf<MonthlySponsors?>(null) }
+    var sponsorsDialogVisible by remember { mutableStateOf(false) }
+    var sponsorsLoading by remember { mutableStateOf(false) }
+    val uiScope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        sponsors = SponsorsRepository.load(context)
+    }
+
+    PcCard(title = "版本") {        Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -171,6 +190,52 @@ fun AboutContent() {
                 contentDescription = "打开爱发电主页",
                 tint = VerseColors.PcTextMuted,
                 modifier = Modifier.size(14.dp)
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 赞助星图：与爱发电入口同区块，点进去是整片星空
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(VerseColors.PcBgCard)
+                .clickable {
+                    if (sponsors != null) {
+                        sponsorsDialogVisible = true
+                    } else if (!sponsorsLoading) {
+                        uiScope.launch {
+                            sponsorsLoading = true
+                            sponsors = SponsorsRepository.load(context, forceRefresh = true)
+                            sponsorsLoading = false
+                            if (sponsors != null) sponsorsDialogVisible = true
+                        }
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "赞助星图",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = VerseColors.PcTextPrimary
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (sponsorsLoading) "正在获取…" else sponsorsSubtitle(sponsors),
+                    fontSize = 11.sp,
+                    color = VerseColors.PcTextSecondary,
+                    lineHeight = 16.sp
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "查看 ›",
+                fontSize = 11.sp,
+                color = VerseColors.PcTextMuted
             )
         }
 
@@ -329,6 +394,28 @@ fun AboutContent() {
         modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
         textAlign = androidx.compose.ui.text.style.TextAlign.Center
     )
+
+    if (sponsorsDialogVisible) {
+        sponsors?.let { data ->
+            SponsorStarMapDialog(
+                monthly = data,
+                onSupportClick = { openLink(SPONSOR_URL) },
+                onDismiss = { sponsorsDialogVisible = false }
+            )
+        }
+    }
+}
+
+/** 「致谢」区块里星图入口的副标题：能拿到数据就报月份与星数，拿不到就只给入口文案 */
+private fun sponsorsSubtitle(data: MonthlySponsors?): String {
+    if (data == null) return "点开看看这个月的星空"
+    val current = data.sponsors.isNotEmpty()
+    val list = if (current) data.sponsors else data.lastMonth.list
+    if (list.isEmpty()) return "点开看看这个月的星空"
+    val month = if (current) data.month else data.lastMonth.month
+    val label = month.split('-').takeIf { it.size >= 2 }
+        ?.let { "${it[1].trimStart('0')} 月" } ?: month
+    return "$label · ${list.size} 颗星已点亮"
 }
 
 /** 官方签名证书指纹（与「发布流程.md → 4.1」保持一致，发版时核对） */

@@ -6,6 +6,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,7 +25,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -298,15 +301,24 @@ internal fun VersionsDetailCard(
     downloadDone: Boolean,
     downloadError: String?,
     onDownload: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** 展开分组内的版本卡片用暗一档的底色，和普通卡片区分开 */
+    dimmed: Boolean = false,
+    /** 已经装在分组容器里：不再画自己的底和边，交给外层框 */
+    flat: Boolean = false
 ) {
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(8.dp),
-        color = if (selected) VerseColors.PcAccent.copy(alpha = 0.08f) else VerseColors.PcBgCard,
-        border = BorderStroke(
+        color = when {
+            selected -> VerseColors.PcAccent.copy(alpha = 0.08f)
+            flat -> Color.Transparent
+            dimmed -> expandedRowColor()
+            else -> VerseColors.PcBgCard
+        },
+        border = if (flat && !selected) null else BorderStroke(
             1.dp,
             if (selected) VerseColors.PcAccent.copy(alpha = 0.5f) else VerseColors.PcBorder
         )
@@ -507,9 +519,81 @@ internal fun formatSpeed(speed: Long): String {
     }
 }
 
+/** 推荐分组边框高光：沿对角线扫过的一道亮带，让「推荐」从其他分组里跳出来 */
+@Composable
+internal fun highlightBorderBrush(): Brush {
+    val accent = VerseColors.PcAccent
+    val sheen = if (VerseColors.isDark) Color.White else accent
+    return Brush.linearGradient(
+        colorStops = arrayOf(
+            0f to accent.copy(alpha = 0.30f),
+            0.28f to accent,
+            0.50f to sheen,
+            0.72f to accent,
+            1f to accent.copy(alpha = 0.30f)
+        )
+    )
+}
+
+/** 展开分组内版本卡片的底色：比普通卡片暗一档，展开后一眼能看出归属关系 */
+@Composable
+internal fun expandedRowColor(): Color =
+    if (VerseColors.isDark) Color(0xFF101010) else Color(0xFFF0F0F2)
+
 /**
- * 版本推荐分组头（对齐 ZL2 `AddonVersionHeadLayout`）：
+ * 版本分组容器。
+ *
+ * 分组头与它展开的版本列表同处一个圆角框内，展开区下沉一档底色、上沿压一条细线，
+ * 这样「分组」和「分组里的某个版本」不会再长得一样而难以辨认。
+ */
+@Composable
+internal fun VersionGroupCard(
+    accent: Boolean,
+    expanded: Boolean,
+    modifier: Modifier = Modifier,
+    header: @Composable () -> Unit,
+    body: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (accent) VerseColors.PcAccent.copy(alpha = 0.10f) else VerseColors.PcBgCard)
+            .then(
+                if (accent) {
+                    Modifier.border(1.5.dp, highlightBorderBrush(), shape)
+                } else {
+                    Modifier.border(1.dp, SolidColor(VerseColors.PcBorder), shape)
+                }
+            )
+    ) {
+        header()
+        if (expanded) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = if (accent) {
+                    VerseColors.PcAccent.copy(alpha = 0.22f)
+                } else {
+                    VerseColors.PcBorder
+                }
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(expandedRowColor())
+                    .padding(horizontal = 5.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                content = body
+            )
+        }
+    }
+}
+
+/**
+ * 版本推荐分组头：
  * 游戏版本 + 加载器标签 + 适配星标 + 展开箭头，整行可点折叠。
+ * 外框由 [VersionGroupCard] 提供，这里只画内容。
  */
 @Composable
 internal fun VersionGroupHeader(
@@ -518,20 +602,15 @@ internal fun VersionGroupHeader(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    val adapt = group.isAdapt
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onToggle
-            ),
-        shape = RoundedCornerShape(8.dp),
-        color = if (group.isAdapt) {
-            VerseColors.PcAccent.copy(alpha = 0.06f)
-        } else {
-            Color.Transparent
-        }
+            )
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
@@ -555,7 +634,7 @@ internal fun VersionGroupHeader(
                 }
             }
             if (group.isAdapt) {
-                // 「适配当前版本」= ZL2 的星标推荐
+                // 「适配当前版本」标记
                 Surface(shape = RoundedCornerShape(3.dp), color = VerseColors.PcAccent.copy(alpha = 0.15f)) {
                     Text(
                         "推荐",
@@ -585,7 +664,7 @@ internal fun VersionGroupHeader(
 }
 
 /**
- * 置顶「推荐版本」分组头（对齐 FCL `RemoteModInfoPage` 的 `推荐版本: <mcv> <loader>` 分类）。
+ * 置顶「推荐版本」分组头。
  *
  * 内容 = 与当前所选游戏版本 + 加载器完全匹配的模组版本，最新的排最前。
  */
@@ -596,17 +675,14 @@ internal fun RecommendedVersionHeader(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onToggle
-            ),
-        shape = RoundedCornerShape(8.dp),
-        color = VerseColors.PcAccent.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, VerseColors.PcAccent.copy(alpha = 0.35f))
+            )
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
