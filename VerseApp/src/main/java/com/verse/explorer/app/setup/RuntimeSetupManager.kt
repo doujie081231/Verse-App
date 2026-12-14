@@ -113,7 +113,22 @@ object RuntimeSetupManager {
      */
     private const val RUNTIME_BUNDLE_VERSION = 3
 
+    /**
+     * LWJGL 子版本号：只影响 LWJGL 目录，避免为了修一个原生库把几百 MB 的 JRE 也重装一遍。
+     *
+     * 1.7.4 把 3.4.1 的 libshaderc.so 换成补齐 SPIRV-Tools 符号的版本（8.6MB → 8.9MB），
+     * 体积变化后 copyAssetIfMissing 会重写文件，但前提是 isLatest 判定为「需要重装」。
+     */
+    private const val LWJGL_BUNDLE_VERSION = 2
+
     private fun bundleStamp(): String = "bundle:$RUNTIME_BUNDLE_VERSION"
+
+    private fun stampFor(component: RuntimeComponent): String =
+        if (component == RuntimeComponent.LWJGL) {
+            "$RUNTIME_BUNDLE_VERSION/lwjgl:$LWJGL_BUNDLE_VERSION"
+        } else {
+            "bundle:$RUNTIME_BUNDLE_VERSION"
+        }
 
     fun isLatest(context: Context, component: RuntimeComponent): Boolean {
         val targetDir = File(getTargetDir(component))
@@ -123,7 +138,7 @@ object RuntimeSetupManager {
         val installedStamp = File(targetDir, "version").let {
             if (it.exists()) runCatching { it.readText().trim() }.getOrDefault("") else ""
         }
-        if (installedStamp != bundleStamp()) return false
+        if (installedStamp != stampFor(component)) return false
 
         val versionFile = File(targetDir, "version")
         if (!versionFile.exists()) {
@@ -170,7 +185,7 @@ object RuntimeSetupManager {
             downloadComponentFiles(component, targetDir)
         }
 
-        File(targetDir, "version").writeText(bundleStamp())
+        File(targetDir, "version").writeText(stampFor(component))
 
         val meaningful = dir.listFiles()?.filter { it.name != "version" && it.length() > 0 }
         if (meaningful.isNullOrEmpty()) {

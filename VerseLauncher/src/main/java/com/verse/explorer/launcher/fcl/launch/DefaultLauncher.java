@@ -153,6 +153,21 @@ public class DefaultLauncher extends Launcher {
         return getLwjglDir() + "/natives/" + arch;
     }
 
+    /**
+     * 诊断用：libshaderc 的体积能区分新旧两版（3.4.1 旧 8,603,992B / 新 8,954,488B）。
+     * 26.4 起 Minecraft 在 PipelineValidator 里走 SPIRV-Tools 校验，旧库缺 spvFuzzerOptions*
+     * 与 spvReducerOptions* 符号，SPV$Functions 静态初始化会抛 ExceptionInInitializerError；
+     * 反馈日志里有这一行就能直接判断设备上是否已换上修好的原生库。
+     */
+    private String describeShaderc() {
+        try {
+            java.io.File so = new java.io.File(getLwjglNativesDir(), "libshaderc.so");
+            return so.isFile() ? so.length() + "B" : "missing";
+        } catch (Throwable t) {
+            return "unknown";
+        }
+    }
+
     private CommandBuilder generateCommandLine() throws IOException {
         CommandBuilder res = new CommandBuilder();
 
@@ -643,7 +658,8 @@ public class DefaultLauncher extends Launcher {
         // VerseLogger/launch.log 也不可写，只能靠这个独立文件定位逐步崩溃点。
         diag("launch() begin");
         diag("lwjgl stack=" + lwjglVersion + " (dir=" + getLwjglDir() + ", exists="
-                + new java.io.File(getLwjglDir()).isDirectory() + ", useLwjglX=" + useLwjglX + ")");
+                + new java.io.File(getLwjglDir()).isDirectory() + ", useLwjglX=" + useLwjglX
+                + ", shaderc=" + describeShaderc() + ")");
         Log.i("DefaultLauncher", "[launch-step] generateCommandLine ...");
         final CommandBuilder command = generateCommandLine();
         diag("generateCommandLine ok");
