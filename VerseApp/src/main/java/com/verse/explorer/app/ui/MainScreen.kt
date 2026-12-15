@@ -62,7 +62,7 @@ sealed class Screen(
     object ResourcePacks : Screen("resourcepacks", "材质包", Icons.Outlined.Palette, Icons.Filled.Palette)
     object Shaders : Screen("shaders", "光影", Icons.Outlined.Flare, Icons.Filled.Flare)
     object Lan : Screen("lan", "联机", Icons.Outlined.Wifi, Icons.Filled.Wifi)
-    object Plugins : Screen("plugins", "插件", Icons.Outlined.Widgets, Icons.Filled.Widgets)
+    object Plugins : Screen("plugins", "插件", Icons.Outlined.Extension, Icons.Filled.Extension)
     object Accounts : Screen("accounts", "账户", Icons.Outlined.Person, Icons.Filled.Person)
     object Settings : Screen("settings", "设置", Icons.Outlined.Settings, Icons.Filled.Settings)
     object Java : Screen("java", "Java", Icons.Outlined.Code, Icons.Filled.Code)
@@ -90,7 +90,7 @@ internal val mainNavItems = listOf(
     NavItem(screen = Screen.Home, icon = Icons.Outlined.Home, label = "主页"),
     NavItem(screen = Screen.Resources, icon = Icons.Outlined.Widgets, label = "资源"),
     NavItem(screen = Screen.Lan, icon = Icons.Outlined.Wifi, label = "联机"),
-    NavItem(screen = Screen.Plugins, icon = Icons.Outlined.Widgets, label = "插件"),
+    NavItem(screen = Screen.Plugins, icon = Icons.Outlined.Extension, label = "插件"),
     NavItem(screen = Screen.Accounts, icon = Icons.Outlined.Person, label = "账户"),
     NavItem(screen = Screen.Settings, icon = Icons.Outlined.Settings, label = "设置"),
     // 问题反馈：改横向导航时漏掉了，加回（原先挂在侧边栏底部的 footer 项）
@@ -394,6 +394,11 @@ fun MainScreen(
                 val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
                 val source = backStackEntry.arguments?.getString("source") ?: "curseforge"
                 ModDetailScreen(navController, projectId, "world", source)
+            }
+            composable("datapack_detail/{projectId}?source={source}") { backStackEntry ->
+                val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
+                val source = backStackEntry.arguments?.getString("source") ?: "modrinth"
+                ModDetailScreen(navController, projectId, "datapack", source)
             }
         }
         }

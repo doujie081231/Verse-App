@@ -884,13 +884,15 @@ fun ModDetailScreen(
                             )
                         )
                         downloadResult = true to "已安装到 $destLabel"
-                        // Rust 版不会自动启用：引擎的资源包/光影开关在游戏内的界面上
+                        // Rust 版不会自动启用：不同资源类型的开关位置不一样，按类型给出对应提示
                         if (alsoHorizon) {
-                            Toast.makeText(
-                                context,
-                                "已装到 Rust 版，进游戏后在「资源包」或「视频设置 → 光影」里启用",
-                                Toast.LENGTH_LONG
-                            ).show()
+                            val horizonHint = when (projectType) {
+                                "resourcepack" -> "已装到 Rust 版，进游戏后在「资源包」里启用"
+                                "datapack" -> "已装到 Rust 版，进游戏后在「数据包」里启用"
+                                "shader" -> "已装到 Rust 版，进游戏后在「视频设置 → 光影」里启用"
+                                else -> "已装到 Rust 版"
+                            }
+                            Toast.makeText(context, horizonHint, Toast.LENGTH_LONG).show()
                         }
                         // 本体装完后接着装对话框里勾选的前置（含递归展开的前置的前置）
                         submitSelectedDeps(selectedDeps, targetVersions)
@@ -981,6 +983,7 @@ fun ModDetailScreen(
     val typeLabel = when (projectType) {
         "modpack" -> "整合包"
         "resourcepack" -> "资源包"
+        "datapack" -> "数据包"
         "shader" -> "光影"
         "world" -> "地图"
         else -> "模组"

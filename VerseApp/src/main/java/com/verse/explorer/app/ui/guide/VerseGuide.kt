@@ -229,8 +229,8 @@ val verseHomeGuideSteps: List<GuideStep> = listOf(
     GuideStep(
         anchor = GuideAnchors.navItem("resources"),
         title = "资源",
-        text = "资源中心，所有下载都从这里进：版本、模组、整合包、资源包、地图、光影，左侧分类切换。\n" +
-            "搜到的东西能直接装进对应版本；资源包和光影也可以选择装给 Rust 版。",
+        text = "资源中心，所有下载都从这里进：版本、模组、整合包、资源包、数据包、地图、光影，左侧分类切换。\n" +
+            "搜到的东西能直接装进对应版本；资源包、数据包和光影也可以选择装给 Rust 版。",
         route = "resources"
     ),
     GuideStep(

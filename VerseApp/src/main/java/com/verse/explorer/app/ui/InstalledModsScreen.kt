@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -39,6 +40,7 @@ import androidx.navigation.NavHostController
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.GlassCard
 import com.verse.explorer.app.ui.components.PcButton
+import com.verse.explorer.app.ui.components.PcCompactSearchField
 import com.verse.explorer.app.ui.components.PcButtonVariant
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.google.gson.JsonParser
@@ -304,54 +306,39 @@ fun InstalledModsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // 工具行：计数 + 导入模组
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (searchQuery.isBlank()) "已安装 ${mods.size} 个模组"
-                    else "匹配 ${visibleMods.size} / ${mods.size} 个模组",
-                    fontSize = 12.sp,
-                    color = VerseColors.PcTextMuted,
-                    modifier = Modifier.weight(1f)
-                )
-                PcButton(
-                    text = "导入模组",
-                    onClick = { importPicker.launch("*/*") },
-                    variant = PcButtonVariant.OUTLINE
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 第二行：冲突检测 / 更新检查（单独一行，避免窄屏挤压）
+            // 工具行：计数 + 导入 / 冲突检测 / 更新检查 压成一行，把高度留给模组列表
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = when {
                         applying -> "正在替换文件…"
                         checking -> "检查中…"
-                        else -> ""
+                        searchQuery.isBlank() -> "已安装 ${mods.size} 个模组"
+                        else -> "匹配 ${visibleMods.size} / ${mods.size} 个模组"
                     },
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = VerseColors.PcTextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                PcButton(
-                    text = "检查冲突",
-                    onClick = { runConflictScan() },
-                    enabled = !checking && !applying,
-                    variant = PcButtonVariant.OUTLINE
+                CompactToolButton(
+                    text = "导入模组",
+                    enabled = !applying,
+                    onClick = { importPicker.launch("*/*") }
                 )
-                PcButton(
-                    text = "检查更新",
-                    onClick = { runUpdateCheck() },
+                CompactToolButton(
+                    text = "检查冲突",
                     enabled = !checking && !applying,
-                    variant = PcButtonVariant.OUTLINE
+                    onClick = { runConflictScan() }
+                )
+                CompactToolButton(
+                    text = "检查更新",
+                    enabled = !checking && !applying,
+                    onClick = { runUpdateCheck() }
                 )
             }
 
@@ -363,50 +350,32 @@ fun InstalledModsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedTextField(
+                PcCompactSearchField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    singleLine = true,
-                    placeholder = { Text("搜索模组", fontSize = 12.sp, color = VerseColors.PcTextMuted) },
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
-                    leadingIcon = {
-                        Icon(Icons.Outlined.Search, null, Modifier.size(16.dp), VerseColors.PcTextMuted)
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.Close, "清空", Modifier.size(15.dp), VerseColors.PcTextMuted)
-                            }
-                        }
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = VerseColors.PcAccent,
-                        unfocusedBorderColor = VerseColors.PcBorder,
-                        cursorColor = VerseColors.PcAccent,
-                        focusedTextColor = VerseColors.PcTextPrimary,
-                        unfocusedTextColor = VerseColors.PcTextPrimary
-                    ),
-                    modifier = Modifier.weight(1f).height(44.dp)
+                    placeholder = "搜索模组",
+                    modifier = Modifier.weight(1f)
                 )
-                PcButton(
+                CompactToolButton(
                     text = sortMode.label,
-                    onClick = { sortMode = sortMode.next() },
-                    variant = PcButtonVariant.OUTLINE
+                    onClick = { sortMode = sortMode.next() }
                 )
-                IconButton(
-                    onClick = { sortAscending = !sortAscending },
-                    modifier = Modifier.size(34.dp)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { sortAscending = !sortAscending },
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (sortAscending) "↑" else "↓",
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         color = VerseColors.PcTextSecondary
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             when {
                 loading -> {
@@ -466,7 +435,7 @@ fun InstalledModsScreen(
                 }
                 else -> {
                     LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
@@ -726,6 +695,33 @@ private fun InfoRow(label: String, value: String) {
     }
 }
 
+/** 紧凑工具按钮：单行工具栏里使用，比 PcButton 矮一档，给模组列表省出高度 */
+@Composable
+private fun CompactToolButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true
+) {
+    val contentColor = if (enabled) VerseColors.PcAccent else VerseColors.PcTextMuted
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(6.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, if (enabled) VerseColors.PcAccent.copy(alpha = 0.65f) else VerseColors.PcBorder)
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
 /**
  * 已安装模组卡片：比例、大小、布局对齐版本下载页的模组卡片
  * （GlassCard + 36dp 图标 + 名称/加载器标签 + 版本·作者 + 简介），右侧追加
@@ -743,7 +739,7 @@ private fun InstalledModCard(
         shape = RoundedCornerShape(8.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ModIconBox(
@@ -803,17 +799,6 @@ private fun InstalledModCard(
                         color = if (mod.isActive) VerseColors.PcTextMuted else VerseColors.PcOrange
                     )
                 }
-                val desc = mod.description.toString()
-                if (desc.isNotBlank()) {
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        desc,
-                        fontSize = 11.sp,
-                        color = VerseColors.PcTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
             Spacer(Modifier.width(6.dp))
             Switch(
@@ -827,12 +812,12 @@ private fun InstalledModCard(
                 ),
                 modifier = Modifier.scale(0.72f)
             )
-            IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
                 Icon(
                     Icons.Outlined.DeleteOutline,
                     contentDescription = "删除",
                     tint = VerseColors.PcTextMuted,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -854,7 +839,7 @@ private fun ModIconBox(
     }
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(32.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(VerseColors.PcBgActive),
         contentAlignment = Alignment.Center
@@ -863,7 +848,7 @@ private fun ModIconBox(
             Image(
                 bitmap = it,
                 contentDescription = null,
-                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)),
+                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
                 contentScale = ContentScale.Crop
             )
         }

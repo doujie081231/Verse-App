@@ -1,38 +1,39 @@
 package com.verse.explorer.app.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.JsonParser
 import com.verse.explorer.app.game.LoaderTypeResolver
-import com.verse.explorer.app.ui.components.PcButton
-import com.verse.explorer.app.ui.components.PcButtonVariant
-import com.verse.explorer.app.ui.components.PcCard
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.VerseProgressBar
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.core.config.GameConfig
+import com.verse.explorer.core.domain.model.version.LoaderVersion
 import com.verse.explorer.core.install.loader.FclLoaderInstaller
 import com.verse.explorer.core.mod.ModLoader
 import com.verse.explorer.core.mod.ModLoaderManager
 import com.verse.explorer.core.mod.ModLoaderType
+import com.verse.explorer.core.resource.ResourceRepository
+import com.verse.explorer.core.resource.ResourceVersion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,8 +45,9 @@ import java.io.File
  * 实现方式是「在基础版本上新建一个加载器版本」（例如 `1.20.1-forge-47.2.0`），
  * **原版本目录原样保留**，不会原地改写玩家的实例，出错时可随时切回原版本。
  *
- * 只开放安装器真正支持的五种（Forge / NeoForge / Fabric / Quilt / OptiFine）；
- * Cleanroom 底层 `FclLoaderInstaller` 未实现，这里置灰而不是点了才报错。
+ * 页面结构与版本下载详情页保持一致：加载器以带图标的卡片纵向排列，
+ * 选中后展开版本列表；选 Fabric 时在其卡片下方联动展开 Fabric API 选择。
+ * 只开放安装器真正支持的五种（Forge / NeoForge / Fabric / Quilt / OptiFine）。
  */
 @Composable
 internal fun LoaderInstallTab(
@@ -78,13 +80,29 @@ internal fun LoaderInstallTab(
 
     // Fabric API（Modrinth P7dR8mSH）：和 Fabric 加载器排在一起，默认选最新适配版本，
     // 安装时一并下载进新版本的 mods；也可以选「不安装」
-    val repository = remember { com.verse.explorer.core.resource.ResourceRepository(context.applicationContext as android.app.Application) }
-    var fabricApiVersions by remember { mutableStateOf<List<com.verse.explorer.core.resource.ResourceVersion>>(emptyList()) }
+    val repository = remember { ResourceRepository(context.applicationContext as android.app.Application) }
+    var fabricApiVersions by remember { mutableStateOf<List<ResourceVersion>>(emptyList()) }
     var fabricApiSelectedId by remember { mutableStateOf<String?>(null) }
     var fabricApiLoading by remember { mutableStateOf(false) }
     var fabricApiError by remember { mutableStateOf<String?>(null) }
     var fabricApiExpanded by remember { mutableStateOf(true) }
     var fabricApiExpandedAll by remember { mutableStateOf(false) }
+
+    val installableTypes = remember {
+        listOf(
+            ModLoaderType.FORGE,
+            ModLoaderType.NEOFORGE,
+            ModLoaderType.FABRIC,
+            ModLoaderType.QUILT,
+            ModLoaderType.OPTIFINE
+        )
+    }
+    val loaderOptions = remember {
+        installableTypes.mapNotNull { type ->
+            detailLoaderOptions.find { it.id == type.apiId }?.let { type to it }
+        }
+    }
+    val fabricOption = remember { detailLoaderOptions.find { it.id == ModLoaderType.FABRIC.apiId } }
 
     // 切换加载器即拉取该加载器对当前基础版本的可用版本
     LaunchedEffect(selectedType, baseVersionId) {
@@ -200,337 +218,260 @@ internal fun LoaderInstallTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        PcCard(title = "当前版本") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    "版本：$versionId",
-                    fontSize = 12.sp,
-                    color = VerseColors.PcTextPrimary
-                )
-                Text(
-                    "基础版本：$baseVersionId · 已装加载器：${LoaderTypeResolver.displayName(currentLoader)}",
-                    fontSize = 11.sp,
-                    color = VerseColors.PcTextMuted
-                )
-                Text(
-                    "安装会在基础版本上新建一个加载器版本，原版本与存档不受影响。",
-                    fontSize = 11.sp,
-                    color = VerseColors.PcTextMuted
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        PcCard(title = "选择加载器") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    ModLoaderType.FORGE,
-                    ModLoaderType.NEOFORGE,
-                    ModLoaderType.FABRIC,
-                    ModLoaderType.QUILT,
-                    ModLoaderType.OPTIFINE
-                ).forEach { type ->
-                    LoaderChip(
-                        text = type.displayName,
-                        selected = selectedType == type,
-                        enabled = !installing,
-                        onClick = { selectedType = type }
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Cleanroom 仅支持识别，暂不提供自动安装。",
-                fontSize = 10.sp,
-                color = VerseColors.PcTextMuted
-            )
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        if (installing) {
-            VerseProgressBar(
-                progress = progressValue,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                height = 6.dp,
-                color = VerseColors.PcAccent
-            )
-            Text(progressText, fontSize = 11.sp, color = VerseColors.PcTextMuted)
-            Spacer(Modifier.height(8.dp))
-        }
-
-        resultText?.let {
-            Text(
-                it,
-                fontSize = 12.sp,
-                color = if (it.startsWith("安装失败")) VerseColors.PcOrange else VerseColors.PcAccent
-            )
-            Spacer(Modifier.height(8.dp))
-        }
-
-        when {
-            selectedType == null -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Text("请选择要安装的加载器", fontSize = 13.sp, color = VerseColors.PcTextMuted)
-            }
-
-            versionLoading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                RoseLoader(modifier = Modifier.size(28.dp), size = 28.dp, color = VerseColors.PcAccent)
-            }
-
-            versionError != null -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Text(versionError!!, fontSize = 12.sp, color = VerseColors.PcTextMuted)
-            }
-
-            else -> {
-                LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // Fabric API 与 Fabric 加载器联动：选 Fabric 后紧挨着展示可选版本
-                    if (selectedType == ModLoaderType.FABRIC) {
-                        item(key = "fabric_api_section") {
-                            FabricApiSection(
-                                baseVersionId = baseVersionId,
-                                loading = fabricApiLoading,
-                                error = fabricApiError,
-                                versions = fabricApiVersions,
-                                selectedId = fabricApiSelectedId,
-                                expanded = fabricApiExpanded,
-                                expandedAll = fabricApiExpandedAll,
-                                enabled = !installing,
-                                onSelect = { fabricApiSelectedId = it },
-                                onToggleExpand = {
-                                    fabricApiExpanded = !fabricApiExpanded
-                                    if (!fabricApiExpanded) fabricApiExpandedAll = false
-                                },
-                                onToggleAll = { fabricApiExpandedAll = !fabricApiExpandedAll }
-                            )
-                            Spacer(Modifier.height(8.dp))
-                        }
-                    }
-                    item(key = "loader_versions_label") {
-                        Text(
-                            "可选版本（${versions.size}）",
-                            modifier = Modifier.padding(bottom = 2.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = VerseColors.PcTextMuted
-                        )
-                    }
-                    items(versions, key = { "${it.type.apiId}-${it.version}" }) { loader ->
-                        LoaderVersionRow(
-                            loader = loader,
-                            selected = selectedVersion == loader.version,
-                            enabled = !installing,
-                            onClick = { selectedVersion = loader.version }
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        val targetHint = selectedType?.let { type ->
-            selectedVersion?.let { v ->
-                LoaderTypeResolver.targetVersionId(baseVersionId, type.apiId, v)
-            }
-        }
-        PcButton(
-            modifier = Modifier.fillMaxWidth(),
-            text = if (targetHint != null) "安装为新版本 $targetHint" else "请选择加载器与版本",
-            onClick = { startInstall() },
-            enabled = !installing && targetHint != null,
-            variant = PcButtonVariant.PRIMARY
-        )
-    }
-}
-
-/**
- * Fabric API 选择区：和 Fabric 加载器一起出现，默认选最新适配版本，
- * 也可选「不安装」；安装时随 Fabric 一起写进新版本的 mods。
- */
-@Composable
-private fun FabricApiSection(
-    baseVersionId: String,
-    loading: Boolean,
-    error: String?,
-    versions: List<com.verse.explorer.core.resource.ResourceVersion>,
-    selectedId: String?,
-    expanded: Boolean,
-    expandedAll: Boolean,
-    enabled: Boolean,
-    onSelect: (String?) -> Unit,
-    onToggleExpand: () -> Unit,
-    onToggleAll: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = VerseColors.PcBgCard,
-        border = BorderStroke(1.dp, VerseColors.PcBorder)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .align(Alignment.CenterHorizontally),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable(enabled = versions.isNotEmpty(), onClick = onToggleExpand),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            // 当前版本信息
+            item(key = "current_version") {
+                VersionDetailSectionTitle("当前版本")
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(top = 8.dp)
+                ) {
                     Text(
-                        "Fabric API",
+                        "版本：$versionId",
                         fontSize = 13.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                         color = VerseColors.PcTextPrimary
                     )
-                    val selectedVer = versions.firstOrNull { it.id == selectedId }
                     Text(
-                        text = when {
-                            loading -> "正在获取适配 $baseVersionId 的版本..."
-                            error != null -> error
-                            versions.isEmpty() -> "没有适配 $baseVersionId 的 Fabric API 版本"
-                            selectedVer != null -> "已选 ${selectedVer.versionNumber.ifBlank { selectedVer.name }} · 很多模组依赖它"
-                            else -> "不安装（部分模组可能无法启动）"
-                        },
+                        "基础版本：$baseVersionId · 已装加载器：${LoaderTypeResolver.displayName(currentLoader)}",
                         fontSize = 11.sp,
-                        color = if (error != null) VerseColors.PcRed else VerseColors.PcTextMuted,
-                        modifier = Modifier.padding(top = 2.dp)
+                        color = VerseColors.PcTextMuted
+                    )
+                    Text(
+                        "安装会在基础版本上新建一个加载器版本，原版本与存档不受影响。",
+                        fontSize = 11.sp,
+                        color = VerseColors.PcTextMuted
                     )
                 }
-                when {
-                    loading -> RoseLoader(modifier = Modifier.size(16.dp), size = 16.dp, color = VerseColors.PcAccent)
-                    versions.isNotEmpty() -> Icon(
-                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (expanded) "收起" else "展开",
-                        tint = VerseColors.PcTextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Spacer(Modifier.height(12.dp))
             }
-            if (expanded && versions.isNotEmpty()) {
-                val shown = if (expandedAll) versions else versions.take(5)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LoaderOptionRow(
-                        text = "不安装 Fabric API",
-                        selected = selectedId == null,
-                        enabled = enabled,
-                        onClick = { onSelect(null) }
-                    )
-                    shown.forEach { v ->
-                        LoaderOptionRow(
-                            text = v.versionNumber.ifBlank { v.name },
-                            selected = selectedId == v.id,
-                            enabled = enabled,
-                            onClick = { onSelect(v.id) }
+
+            // 加载器选项：与版本下载详情页同一套卡片
+            item(key = "loader_section") {
+                VersionDetailSectionTitle("模组加载器")
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 8.dp)
+                ) {
+                    loaderOptions.forEach { (type, option) ->
+                        LoaderCard(
+                            loader = option,
+                            selected = selectedType == type,
+                            loading = versionLoading && selectedType == type,
+                            onClick = {
+                                resultText = null
+                                if (selectedType != type) selectedType = type
+                                if (type == ModLoaderType.FABRIC) fabricApiExpanded = true
+                            }
                         )
+                        // Fabric API 和 Fabric 排在一起：直接挂在 Fabric 卡片下方，展开后选版本
+                        if (type == ModLoaderType.FABRIC && selectedType == ModLoaderType.FABRIC && fabricOption != null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(VerseColors.PcBgCard)
+                                    .clickable(enabled = fabricApiVersions.isNotEmpty()) {
+                                        fabricApiExpanded = !fabricApiExpanded
+                                        if (!fabricApiExpanded) fabricApiExpandedAll = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Fabric API",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = VerseColors.PcTextPrimary
+                                        )
+                                        val selectedApi = fabricApiVersions.firstOrNull { it.id == fabricApiSelectedId }
+                                        Text(
+                                            when {
+                                                fabricApiLoading -> "正在获取适配 $baseVersionId 的版本..."
+                                                fabricApiError != null -> fabricApiError!!
+                                                fabricApiVersions.isEmpty() -> "没有适配 $baseVersionId 的 Fabric API 版本"
+                                                selectedApi != null ->
+                                                    "已选 ${selectedApi.versionNumber.ifBlank { selectedApi.name }} · 很多模组依赖，不装可能进不了游戏"
+                                                else -> "不安装（部分模组可能无法启动）"
+                                            },
+                                            fontSize = 11.sp,
+                                            color = if (fabricApiError != null) VerseColors.PcRed else VerseColors.PcTextMuted,
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        )
+                                    }
+                                    if (fabricApiLoading) {
+                                        RoseLoader(
+                                            modifier = Modifier.size(16.dp),
+                                            size = 16.dp,
+                                            color = VerseColors.PcAccent
+                                        )
+                                    } else if (fabricApiVersions.isNotEmpty()) {
+                                        Icon(
+                                            imageVector = if (fabricApiExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                            contentDescription = if (fabricApiExpanded) "收起" else "展开",
+                                            tint = VerseColors.PcTextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                if (fabricApiExpanded && fabricApiVersions.isNotEmpty()) {
+                                    val shown = if (fabricApiExpandedAll) fabricApiVersions else fabricApiVersions.take(5)
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        LoaderVersionCard(
+                                            loader = fabricOption,
+                                            version = LoaderVersion(version = "不安装 Fabric API"),
+                                            selected = fabricApiSelectedId == null,
+                                            onClick = { fabricApiSelectedId = null }
+                                        )
+                                        shown.forEach { v ->
+                                            LoaderVersionCard(
+                                                loader = fabricOption,
+                                                version = LoaderVersion(
+                                                    version = v.versionNumber.ifBlank { v.name },
+                                                    type = v.releaseType
+                                                ),
+                                                selected = fabricApiSelectedId == v.id,
+                                                onClick = { fabricApiSelectedId = v.id }
+                                            )
+                                        }
+                                    }
+                                    if (fabricApiVersions.size > 5) {
+                                        Text(
+                                            text = if (fabricApiExpandedAll) "收起" else "展开全部 ${fabricApiVersions.size} 个版本",
+                                            fontSize = 12.sp,
+                                            color = VerseColors.PcAccent,
+                                            modifier = Modifier
+                                                .padding(top = 2.dp)
+                                                .clickable { fabricApiExpandedAll = !fabricApiExpandedAll }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                if (versions.size > 5) {
+                Spacer(Modifier.height(12.dp))
+            }
+
+            // 选中加载器后的版本列表
+            if (selectedType != null && versionLoading) {
+                item(key = "loader_loading") {
+                    Box(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RoseLoader(
+                                modifier = Modifier.size(18.dp),
+                                size = 18.dp,
+                                color = VerseColors.PcAccent
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("正在获取版本列表...", fontSize = 13.sp, color = VerseColors.PcTextMuted)
+                        }
+                    }
+                }
+            }
+
+            if (versionError != null) {
+                item(key = "loader_error") {
                     Text(
-                        text = if (expandedAll) "收起" else "展开全部 ${versions.size} 个版本",
+                        versionError!!,
+                        color = VerseColors.PcRed,
                         fontSize = 12.sp,
-                        color = VerseColors.PcAccent,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .clickable(onClick = onToggleAll)
+                        modifier = Modifier.padding(8.dp)
                     )
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun LoaderOptionRow(
-    text: String,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) VerseColors.PcAccent.copy(alpha = 0.12f) else VerseColors.PcBgCard,
-        border = BorderStroke(
-            1.dp,
-            if (selected) VerseColors.PcAccent else VerseColors.PcBorder
-        )
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            fontSize = 13.sp,
-            color = VerseColors.PcTextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun LoaderChip(
-    text: String,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) VerseColors.PcAccent.copy(alpha = 0.18f) else VerseColors.PcBgCard,
-        border = BorderStroke(
-            1.dp,
-            if (selected) VerseColors.PcAccent else VerseColors.PcBorder
-        )
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            fontSize = 12.sp,
-            color = when {
-                !enabled -> VerseColors.PcTextMuted
-                selected -> VerseColors.PcAccent
-                else -> VerseColors.PcTextSecondary
+            if (selectedType != null && !versionLoading && versionError == null && versions.isNotEmpty()) {
+                val currentOption = detailLoaderOptions.find { it.id == selectedType?.apiId }
+                item(key = "loader_versions") {
+                    VersionDetailSectionTitle("选择版本")
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 8.dp)
+                    ) {
+                        if (currentOption != null) {
+                            versions.take(20).forEach { loader ->
+                                LoaderVersionCard(
+                                    loader = currentOption,
+                                    version = LoaderVersion(
+                                        version = loader.version,
+                                        type = if (!loader.stable) "测试版" else ""
+                                    ),
+                                    selected = selectedVersion == loader.version,
+                                    onClick = { selectedVersion = loader.version }
+                                )
+                            }
+                        }
+                    }
+                }
             }
-        )
-    }
-}
 
-@Composable
-private fun LoaderVersionRow(
-    loader: ModLoader,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) VerseColors.PcAccent.copy(alpha = 0.12f) else VerseColors.PcBgCard,
-        border = BorderStroke(
-            1.dp,
-            if (selected) VerseColors.PcAccent else VerseColors.PcBorder
-        )
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+
+        // 底部操作区：与版本下载页同样式的底栏
+        Surface(
+            color = VerseColors.PcBgSecondary,
+            shadowElevation = 4.dp,
+            tonalElevation = 2.dp
         ) {
-            Text(
-                modifier = Modifier.weight(1f),
-                text = loader.version,
-                fontSize = 13.sp,
-                color = VerseColors.PcTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!loader.stable) {
-                Text(
-                    "测试版",
-                    fontSize = 10.sp,
-                    color = VerseColors.PcOrange
-                )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                if (installing) {
+                    VerseProgressBar(
+                        progress = progressValue,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        height = 6.dp,
+                        color = VerseColors.PcAccent
+                    )
+                    Text(progressText, fontSize = 11.sp, color = VerseColors.PcTextMuted)
+                    Spacer(Modifier.height(8.dp))
+                }
+                resultText?.let {
+                    Text(
+                        it,
+                        fontSize = 12.sp,
+                        color = if (it.startsWith("安装失败")) VerseColors.PcOrange else VerseColors.PcAccent
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                val targetHint = selectedType?.let { type ->
+                    selectedVersion?.let { v ->
+                        LoaderTypeResolver.targetVersionId(baseVersionId, type.apiId, v)
+                    }
+                }
+                Button(
+                    onClick = { startInstall() },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VerseColors.PcAccent,
+                        contentColor = VerseColors.PcAccentText
+                    ),
+                    enabled = !installing && targetHint != null
+                ) {
+                    Text(
+                        text = if (targetHint != null) "安装为新版本 $targetHint" else "请选择加载器与版本",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }
