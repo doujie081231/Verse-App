@@ -33,6 +33,9 @@ object HomeCards {
     /** 启动卡片的类型 id */
     const val LAUNCH_CARD_TYPE_ID = "launch_card"
 
+    /** 玩家模型卡片的类型 id */
+    const val PLAYER_MODEL_CARD_TYPE_ID = "player_model_card"
+
     private val versionCardType = CardType(
         typeId = VERSION_CARD_TYPE_ID,
         defaultSpan = IntOffset(10, 6),
@@ -93,9 +96,24 @@ object HomeCards {
         }
     )
 
+    /** 玩家模型卡片：默认展示当前账号的三维模型，可自由拖动与缩放 */
+    private val playerModelCardType = CardType(
+        typeId = PLAYER_MODEL_CARD_TYPE_ID,
+        defaultSpan = IntOffset(8, 10),
+        limits = CardLimits(
+            minWidth = 6,
+            minHeight = 7,
+            maxWidth = 12,
+            maxHeight = 14
+        ),
+        content = {
+            PlayerModelCardContent(LocalHomeHub.current.account)
+        }
+    )
+
     /** 全部用户卡片类型 */
     val userCardTypes: List<CardType> = listOf(
-        versionCardType, accountCardType, currentVersionCardType, launchCardType
+        versionCardType, accountCardType, currentVersionCardType, launchCardType, playerModelCardType
     )
 
     /** 版本卡片类型 */
@@ -109,6 +127,9 @@ object HomeCards {
 
     /** 启动卡片类型 */
     fun launchCardType(): CardType = launchCardType
+
+    /** 玩家模型卡片类型 */
+    fun playerModelCardType(): CardType = playerModelCardType
 }
 
 /** 卡片内容的自身交互状态（实时感知拖动/缩放会话） */

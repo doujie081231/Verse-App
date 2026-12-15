@@ -124,6 +124,7 @@ fun VerseHomeGrid(
         ensureSystemCard(state, HomeCards.accountCardType(), "system_account")
         ensureSystemCard(state, HomeCards.currentVersionCardType(), "system_current_version")
         ensureSystemCard(state, HomeCards.launchCardType(), "system_launch")
+        ensurePlayerModelCard(state)
         seeded = true
     }
 
@@ -218,20 +219,53 @@ private fun ensureSystemCard(state: CardGridState, type: com.verse.explorer.card
 }
 
 /**
+ * 旧快照没有模型卡片时补一张：水平居中，从顶部向下寻找不与其他卡片相邻的空位，
+ * 不改动用户已有卡片的位置。
+ */
+private fun ensurePlayerModelCard(state: CardGridState) {
+    val id = "system_player_model"
+    if (state.cards.any { it.id == id }) return
+    val columns = state.geometry.columns
+    if (columns <= MIN_GRID_COLUMNS) return
+    val type = HomeCards.playerModelCardType()
+    val limits = type.limits.clampedFor(columns)
+    val width = type.defaultSpan.x.coerceIn(limits.minWidth, limits.maxWidth)
+    val height = type.defaultSpan.y.coerceIn(limits.minHeight, limits.maxHeight)
+    val x = ((columns - width) / 2).coerceAtLeast(0)
+    var y = 0
+    while (true) {
+        val occupied = state.cards.any { card ->
+            val rect = card.layout
+            x - 1 < rect.right && x + width + 1 > rect.x &&
+                y - 1 < rect.bottom && y + height + 1 > rect.y
+        }
+        if (!occupied) break
+        y++
+    }
+    state.addCard(type, id, CardRect(id, x, y, width, height))
+}
+
+/**
  * 固定功能卡片的居中布局：跨度按实际列数自适应（窄屏时退化为整行），
  * 居中偏移不会出现负坐标，避免窄屏首帧把卡片挤到左列。
  */
 private fun systemCardLayouts(columns: Int, visibleRows: Int = 0): Map<String, CardRect> {
+    val modelSpan = 8.coerceAtMost(columns)
+    val modelHeight = 10
     val accountSpan = 6.coerceAtMost(columns)
     val versionSpan = 12.coerceAtMost(columns)
     val launchSpan = 8.coerceAtMost(columns)
-    // 账户 → 版本 → 启动的纵向总跨度（含两处间隙）
-    val blockSpan = accountSpan + 2 + 3 + 1 + 3
+    // 模型 → 账户 → 版本 → 启动的纵向总跨度（含三处间隙）
+    val blockSpan = modelHeight + 1 + accountSpan + 2 + 3 + 1 + 3
     // 可视行数够放整块时垂直居中，否则退回贴顶；避免高屏机型上整组卡片挤在最上面
-    val accountY = if (visibleRows > blockSpan + 2) (visibleRows - blockSpan) / 2 else 1
+    val modelY = if (visibleRows > blockSpan + 2) (visibleRows - blockSpan) / 2 else 1
+    val accountY = modelY + modelHeight + 1
     val versionY = accountY + accountSpan + 2
     val launchY = versionY + 3 + 1
     return mapOf(
+        "system_player_model" to CardRect(
+            "system_player_model", (columns - modelSpan) / 2, modelY, modelSpan, modelHeight
+        ),
         "system_account" to CardRect(
             "system_account", (columns - accountSpan) / 2, accountY, accountSpan, accountSpan
         ),
@@ -249,6 +283,7 @@ private fun systemCardSeeds(columns: Int, visibleRows: Int = 0): List<CardSeed> 
         CardSeed(
             id = id,
             typeId = when (id) {
+                "system_player_model" -> HomeCards.PLAYER_MODEL_CARD_TYPE_ID
                 "system_account" -> HomeCards.ACCOUNT_CARD_TYPE_ID
                 "system_current_version" -> HomeCards.CURRENT_VERSION_CARD_TYPE_ID
                 else -> HomeCards.LAUNCH_CARD_TYPE_ID

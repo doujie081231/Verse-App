@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -264,11 +265,24 @@ private fun CardSlot(
         else -> 1f
     }
     val adjusting = state.adjustingCardId == card.id
+    // 提起卡片时按参考的提起倍率轻微放大，松手后随落位回弹，形成拖动手感反馈
+    val liftScale by animateFloatAsState(
+        targetValue = if (interaction == CardInteraction.Dragging) 1.08f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "cardGridLiftScale"
+    )
 
     Box(
         modifier = Modifier
             .cardBounds(rectProvider)
             .zIndex(zIndex)
+            .graphicsLayer {
+                scaleX = liftScale
+                scaleY = liftScale
+            }
     ) {
         if (card.type.decorated) {
             CardSurface(
