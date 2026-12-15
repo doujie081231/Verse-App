@@ -1,6 +1,9 @@
 package com.verse.explorer.app.ui
 
 import android.widget.Toast
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -36,10 +40,12 @@ import com.verse.explorer.core.data.SettingsRepository
 import com.verse.explorer.app.launch.GameLaunchController
 import com.verse.explorer.app.launch.LaunchPhase
 import com.verse.explorer.app.ui.components.AccountAvatar
+import com.verse.explorer.app.ui.components.observeDoubleTap
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
 import com.verse.explorer.app.ui.components.PcLaunchOverlay
 import com.verse.explorer.app.ui.home.HomeHubState
+import com.verse.explorer.app.ui.home.HomePlayerModelOverlay
 import com.verse.explorer.app.ui.home.HomeVersionActions
 import com.verse.explorer.app.ui.home.LocalHomeHub
 import com.verse.explorer.app.ui.home.LocalHomeVersionActions
@@ -187,7 +193,22 @@ fun HomeScreen(
         if (launchState.isLaunching) launchOverlayDismissed = false
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // 双击主页切换玩家模型展示：主页缩小淡出、模型放大淡入，再次双击还原
+    var modelVisible by remember { mutableStateOf(false) }
+    val modelProgress by animateFloatAsState(
+        targetValue = if (modelVisible) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.84f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "homeModelProgress"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .observeDoubleTap { modelVisible = !modelVisible }
+    ) {
         val hubState = HomeHubState(
             account = selectedAccount,
             currentVersion = selected,
@@ -201,26 +222,45 @@ fun HomeScreen(
             LocalHomeVersionActions provides homeActions,
             LocalHomeHub provides hubState
         ) {
-            HomePageContent(gridState = gridState)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = modelProgress.coerceIn(0f, 1f)
+                        scaleX = 1f - 0.12f * p
+                        scaleY = 1f - 0.12f * p
+                        alpha = 1f - p
+                    }
+            ) {
+                HomePageContent(gridState = gridState)
+
+                // 左下角品牌标识：样式取自 VersePC2 启动页标题（font-weight 800、-0.03em 字距，
+                // 前半为主色文字、后半为「主色 → 次要色」的水平渐变）。
+                // 纯文本无拖动/点击手势，不会挡住下面可拖动的卡片网格；
+                // 唯一的例外是长按——重看首次使用引导（测试与演示用，不占界面空间）。
+                VerseBrandMark(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 24.dp, bottom = 10.dp)
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onLongPress = {
+                                    com.verse.explorer.app.ui.guide.VerseGuideProgress.reset(context)
+                                    com.verse.explorer.app.ui.guide.VerseGuideController.requestReplay()
+                                }
+                            )
+                        }
+                )
+            }
         }
 
-        // 左下角品牌标识：样式取自 VersePC2 启动页标题（font-weight 800、-0.03em 字距，
-        // 前半为主色文字、后半为「主色 → 次要色」的水平渐变）。
-        // 纯文本无拖动/点击手势，不会挡住下面可拖动的卡片网格；
-        // 唯一的例外是长按——重看首次使用引导（测试与演示用，不占界面空间）。
-        VerseBrandMark(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 24.dp, bottom = 10.dp)
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onLongPress = {
-                            com.verse.explorer.app.ui.guide.VerseGuideProgress.reset(context)
-                            com.verse.explorer.app.ui.guide.VerseGuideController.requestReplay()
-                        }
-                    )
-                }
-        )
+        if (modelVisible || modelProgress > 0.002f) {
+            HomePlayerModelOverlay(
+                account = selectedAccount,
+                progress = { modelProgress },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         if (!launchOverlayDismissed &&
             (launchState.isLaunching || launchState.errors.isNotEmpty() || launchState.phase == LaunchPhase.FAILED)

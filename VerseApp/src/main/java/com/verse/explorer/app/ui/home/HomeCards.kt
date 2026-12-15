@@ -146,3 +146,61 @@ internal fun Modifier.homeCardTap(onTap: () -> Unit): Modifier = pointerInput(Un
         if (tapped) onTap()
     }
 }
+
+/**
+ * 账户卡片的点按判定：单击延迟到双击判定窗口结束后执行，
+ * 若窗口内出现落点接近的第二次点按，则视为双击并放弃单击操作。
+ */
+internal fun Modifier.homeCardTapDeferred(onTap: () -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        if (down.isConsumed) return@awaitEachGesture
+        val startPosition = down.position
+        val slopPx = viewConfiguration.touchSlop
+        val longPressMillis = viewConfiguration.longPressTimeoutMillis
+        var tapped = false
+        try {
+            withTimeout(longPressMillis) {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: continue
+                    if ((change.position - startPosition).getDistance() > slopPx) return@withTimeout
+                    if (!change.pressed) {
+                        tapped = true
+                        return@withTimeout
+                    }
+                }
+            }
+        } catch (_: PointerEventTimeoutCancellationException) {
+            tapped = false
+        }
+        if (!tapped) return@awaitEachGesture
+        var secondDetected = false
+        var secondCancelled = false
+        try {
+            withTimeout(viewConfiguration.doubleTapTimeoutMillis) {
+                val secondDown = awaitFirstDown(requireUnconsumed = false)
+                val secondStart = secondDown.position
+                if ((secondStart - startPosition).getDistance() > slopPx * 2) {
+                    secondCancelled = true
+                    return@withTimeout
+                }
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == secondDown.id } ?: continue
+                    if ((change.position - secondStart).getDistance() > slopPx) {
+                        secondCancelled = true
+                        return@withTimeout
+                    }
+                    if (!change.pressed) {
+                        secondDetected = true
+                        return@withTimeout
+                    }
+                }
+            }
+        } catch (_: PointerEventTimeoutCancellationException) {
+            Unit
+        }
+        if (!secondDetected && !secondCancelled) onTap()
+    }
+}

@@ -64,7 +64,7 @@ fun CardState.AccountCardContent() {
         modifier = Modifier
             .fillMaxSize()
             .guideAnchor(GuideAnchors.Account)
-            .homeCardTap {
+            .homeCardTapDeferred {
                 if (currentInteraction == CardInteraction.Idle) hub.onGoAccounts()
             }
     ) {

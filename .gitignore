@@ -101,3 +101,6 @@ VerseApp/DESIGN.md
 
 # --- 本地运维脚本与产物 ---
 /.verse-ops/
+
+# Rust 构建产物
+VerseApp/src/main/rust/**/target/
