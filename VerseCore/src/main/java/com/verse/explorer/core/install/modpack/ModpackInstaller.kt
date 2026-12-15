@@ -145,6 +145,8 @@ private const val TAG = "ModpackInstaller"
         zipFile: File,
         name: String? = null,
         iconFile: File? = null,
+        /** 应用上下文：安装成功后读取 overrides 里的预置版本配置（渲染器/驱动/图形 API）需要 */
+        context: android.content.Context? = null,
         onEvent: (ModpackTaskEvent) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
@@ -194,6 +196,15 @@ private const val TAG = "ModpackInstaller"
             heapSnapshot("before-icon")
             saveModpackIcon(zipFile, GameConfig.getVersionsDir(gameDir).resolve(runName), iconFile)
             heapSnapshot("after-icon")
+            // 整合包可以通过 overrides 预置渲染器 / 驱动 / 图形 API：
+            // 安装完成后读取版本目录里的预置文件，只把这三项写进该版本的独立设置
+            if (context != null) {
+                runCatching {
+                    applyModpackPreset(context, GameConfig.getVersionsDir(gameDir).resolve(runName))
+                }.onFailure { e ->
+                    Log.w(TAG, "应用整合包预置配置失败: ${e.message}")
+                }
+            }
             Log.i(TAG, "整合包安装完成: $runName")
             com.verse.explorer.core.log.DownloadLog.modpack("整合包安装完成: $runName")
             // 安装期间下载的整合包文件清理由调用方决定
@@ -205,6 +216,64 @@ private const val TAG = "ModpackInstaller"
                 "整合包安装失败: ${e.javaClass.simpleName}: ${e.message}"
             )
         }
+    }
+
+    /**
+     * 整合包 overrides 预置配置：
+     *
+     * overrides 会被解压到版本目录根部，整合包作者可以把预置文件放在
+     * `.verse/version.config`（也兼容旧写法的 `.zalith/version.config`）。
+     * 只应用 `renderer` / `driver` / `graphicsApi` 三项到该版本的独立设置，
+     * 其余保持默认；文件不存在、不是合法 JSON 或三项都没有时静默跳过。
+     */
+    private fun applyModpackPreset(context: android.content.Context, versionDir: File) {
+        val candidates = listOf(
+            File(versionDir, ".verse/version.config"),
+            File(versionDir, "verse/version.config"),
+            File(versionDir, ".zalith/version.config")
+        )
+        val presetFile = candidates.firstOrNull { it.isFile } ?: return
+        val obj = runCatching {
+            org.json.JSONObject(presetFile.readText())
+        }.getOrNull() ?: return
+
+        val renderer = if (obj.has("renderer")) obj.optString("renderer", "") else null
+        val driver = if (obj.has("driver")) obj.optString("driver", "") else null
+        val rawGraphics = when {
+            obj.has("graphicsApi") -> obj.optString("graphicsApi", "")
+            obj.has("graphicsBackend") -> obj.optString("graphicsBackend", "")
+            else -> null
+        }
+        if (renderer == null && driver == null && rawGraphics == null) return
+
+        val graphicsBackend = rawGraphics?.let { normalizeGraphicsApi(it) }
+        val settings = com.verse.explorer.core.data.VersionSettingsRepository(context)
+            .getVersionSettings(versionDir.name)
+            .copy(
+                usesGlobal = false,
+                renderer = renderer ?: "",
+                driver = driver ?: "",
+                graphicsBackend = graphicsBackend ?: "default",
+                vkDriverSystem = when (driver?.trim()?.lowercase()) {
+                    "system" -> true
+                    "turnip" -> false
+                    else -> false
+                }
+            )
+        com.verse.explorer.core.data.VersionSettingsRepository(context)
+            .setVersionSettings(versionDir.name, settings)
+        Log.i(
+            TAG,
+            "整合包预置配置已应用(${presetFile.relativeTo(versionDir).path}): " +
+                "renderer=${settings.renderer}, driver=${settings.driver}, graphicsApi=${settings.graphicsBackend}"
+        )
+    }
+
+    /** 预置里图形 API 既可能是枚举名（DEFAULT/OPENGL/DEFAULT_OPENGL/VULKAN）也可能是小写值 */
+    private fun normalizeGraphicsApi(raw: String): String = when (raw.trim().lowercase()) {
+        "opengl", "default_opengl", "gl" -> "opengl"
+        "vulkan", "vk" -> "vulkan"
+        else -> "default"
     }
 
     /** 构建并阻塞执行安装任务链（供 installModpack 统一做失败兜底清理） */
@@ -248,7 +317,7 @@ private const val TAG = "ModpackInstaller"
                         Log.i(TAG, "count $stage n=$done")
                         com.verse.explorer.core.log.DownloadLog.write("count", "$stage n=$done")
                     }
-                    // 参考 ZL2 的 runBatchDownloads：进度按「快照」汇总上报，而不是每个文件一次事件。
+                    // 进度按「快照」汇总上报，而不是每个文件一次事件。
                     // 1291 个文件的阶段原先会推 1291 次状态更新，UI 来不及重组，
                     // 表现为界面停住、总进度不动（实际下载仍在跑）。
                     // 这里按 150ms 节流，收尾时补一次，保证最终值准确。

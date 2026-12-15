@@ -121,14 +121,19 @@ object RuntimeSetupManager {
      */
     private const val LWJGL_BUNDLE_VERSION = 2
 
+    /**
+     * JRE 25 单独版本号：只升级 Java 25 运行时（25.0.5 → 25.0.5.1）时，
+     * 不动 JRE 8/17/21 与 LWJGL/JNA，避免已装好的用户白白重解压几百 MB。
+     */
+    private const val JRE_25_BUNDLE_VERSION = 2
+
     private fun bundleStamp(): String = "bundle:$RUNTIME_BUNDLE_VERSION"
 
-    private fun stampFor(component: RuntimeComponent): String =
-        if (component == RuntimeComponent.LWJGL) {
-            "$RUNTIME_BUNDLE_VERSION/lwjgl:$LWJGL_BUNDLE_VERSION"
-        } else {
-            "bundle:$RUNTIME_BUNDLE_VERSION"
-        }
+    private fun stampFor(component: RuntimeComponent): String = when (component) {
+        RuntimeComponent.LWJGL -> "$RUNTIME_BUNDLE_VERSION/lwjgl:$LWJGL_BUNDLE_VERSION"
+        RuntimeComponent.JAVA_25 -> "bundle:$RUNTIME_BUNDLE_VERSION/jre25:$JRE_25_BUNDLE_VERSION"
+        else -> "bundle:$RUNTIME_BUNDLE_VERSION"
+    }
 
     fun isLatest(context: Context, component: RuntimeComponent): Boolean {
         val targetDir = File(getTargetDir(component))
@@ -223,7 +228,7 @@ object RuntimeSetupManager {
             binDir.listFiles()?.forEach { it.setExecutable(true, false) }
         }
 
-        File(targetDir, "version").writeText(bundleStamp())
+        File(targetDir, "version").writeText(stampFor(component))
         val versionNum = when (component) {
             RuntimeComponent.JAVA_8 -> "8"
             RuntimeComponent.JAVA_17 -> "17"

@@ -185,7 +185,8 @@ object ModpackInstallSession {
                 gameDir = gameDir,
                 zipFile = file,
                 name = name,
-                iconFile = iconCache
+                iconFile = iconCache,
+                context = appContext.applicationContext
             ) { ev -> events.trySend(ev) }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 finishInstall(result)

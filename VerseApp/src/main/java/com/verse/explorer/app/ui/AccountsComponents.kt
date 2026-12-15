@@ -69,6 +69,7 @@ internal fun AddAccountSheet(
     val verseHost = remember(verseServer) {
         verseServer.removePrefix("https://").removePrefix("http://").substringBefore("/")
     }
+    val context = LocalContext.current
     // 方式选择卡片优先：initialType 为空时先进登录方式选择步骤（step 0），由用户挑选登录方式
     var step by remember { mutableStateOf(if (initialType.isBlank()) 0 else 1) }
     val scope = rememberCoroutineScope()
@@ -87,6 +88,9 @@ internal fun AddAccountSheet(
     var authStatus by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
     var isAuthenticating by remember { mutableStateOf(false) }
+    /** 拿到设备码后先让用户选浏览器（系统浏览器 / 内置浏览器 / 取消） */
+    var showBrowserChoice by remember { mutableStateOf(false) }
+    var useSystemBrowserLogin by remember { mutableStateOf(false) }
 
     var serverInfo by remember { mutableStateOf<ServerInfo?>(null) }
     var isVerifying by remember { mutableStateOf(false) }
@@ -97,7 +101,11 @@ internal fun AddAccountSheet(
         when (val state = msaLoginState) {
             is MicrosoftLoginState.Polling -> {
                 step = 2
-                authStatus = "等待在浏览器中完成授权..."
+                authStatus = if (state.useSystemBrowser) {
+                    "请在系统浏览器中完成授权，完成后会自动返回"
+                } else {
+                    "等待在浏览器中完成授权..."
+                }
             }
             is MicrosoftLoginState.Authenticating -> {
                 step = 2
@@ -138,6 +146,51 @@ internal fun AddAccountSheet(
             }
             MicrosoftLoginState.Idle -> {}
         }
+    }
+
+    /** 用户选定浏览器后真正开始轮询 + 打开验证页 */
+    fun startMicrosoftWithBrowser(useSystemBrowser: Boolean) {
+        val code = deviceCodeResult ?: return
+        showBrowserChoice = false
+        useSystemBrowserLogin = useSystemBrowser
+        isAuthenticating = true
+        authStatus = "获取设备码"
+        authError = null
+        val url = code.verificationUriComplete.ifBlank { code.verificationUri }
+        VerseLogger.info(
+            "账号弹窗：用户选择${if (useSystemBrowser) "系统浏览器" else "内置浏览器"}，启动轮询",
+            "MsaLogin"
+        )
+        viewModel.startMicrosoftLogin(code, useSystemBrowser = useSystemBrowser)
+        if (useSystemBrowser) {
+            val opened = runCatching {
+                com.verse.explorer.app.util.IntentHelper.openUrl(context, url)
+            }.isSuccess
+            if (!opened) {
+                // 没有可用浏览器：取消本次轮询，提示用户换内置浏览器或手动访问
+                viewModel.cancelMicrosoftLogin()
+                isAuthenticating = false
+                deviceCodeResult = null
+                authError = "无法打开系统浏览器，请改用内置浏览器重试"
+            }
+        } else {
+            onMicrosoftWeb(url, code.userCode)
+        }
+    }
+
+    if (showBrowserChoice) {
+        MicrosoftBrowserChoiceDialog(
+            userCode = deviceCodeResult?.userCode.orEmpty(),
+            onSystemBrowser = { startMicrosoftWithBrowser(true) },
+            onBuiltinBrowser = { startMicrosoftWithBrowser(false) },
+            onCancel = {
+                showBrowserChoice = false
+                deviceCodeResult = null
+                authStatus = ""
+                authError = null
+                isAuthenticating = false
+            }
+        )
     }
 
     AlertDialog(
@@ -622,7 +675,7 @@ internal fun AddAccountSheet(
                         val msaState = msaLoginState
                         if (msaState is MicrosoftLoginState.Polling) {
                             Text(
-                                "请在浏览器页面输入以下验证码",
+                                if (msaState.useSystemBrowser) "请在系统浏览器输入以下验证码" else "请在浏览器页面输入以下验证码",
                                 fontSize = 12.sp,
                                 color = VerseColors.PcTextSecondary
                             )
@@ -642,7 +695,11 @@ internal fun AddAccountSheet(
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "验证码已复制到剪贴板；返回浏览器页将取消登录",
+                                "验证码已复制到剪贴板；" + if (msaState.useSystemBrowser) {
+                                    "切换到系统浏览器完成授权后会自动继续"
+                                } else {
+                                    "返回浏览器页将取消登录"
+                                },
                                 fontSize = 10.sp,
                                 color = VerseColors.PcTextMuted
                             )
@@ -707,14 +764,15 @@ internal fun AddAccountSheet(
                                                 isAuthenticating = true
                                                 authStatus = "获取设备码"
                                                 authError = null
+                                                useSystemBrowserLogin = false
                                                 VerseLogger.info("账号弹窗：点击获取设备码，开始请求", "MsaLogin")
                                                 val code = viewModel.getDeviceCode()
                                                 deviceCodeResult = code
                                                 clipboardManager.setText(AnnotatedString(code.userCode))
-                                                VerseLogger.info("账号弹窗：设备码已获取并复制到剪贴板，启动轮询 + 打开发浏览器页", "MsaLogin")
-                                                // 启动后台轮询 + 认证流程，并打开内置浏览器验证页（优先预填验证码的完整链接）
-                                                viewModel.startMicrosoftLogin(code)
-                                                onMicrosoftWeb(code.verificationUriComplete.ifBlank { code.verificationUri }, code.userCode)
+                                                VerseLogger.info("账号弹窗：设备码已获取并复制到剪贴板，等待选择浏览器", "MsaLogin")
+                                                // 不直接开始轮询：先让用户选系统浏览器还是内置浏览器
+                                                isAuthenticating = false
+                                                showBrowserChoice = true
                                             } catch (e: Exception) {
                                                 VerseLogger.error("账号弹窗：获取设备码异常 ${e.javaClass.simpleName}: ${e.message}", "MsaLogin")
                                                 authError = e.message ?: "获取设备码失败"
@@ -800,27 +858,135 @@ internal fun AddAccountSheet(
                         }
                     }
                 }
-                2 -> {}
+                2 -> {
+                    val polling = msaLoginState as? MicrosoftLoginState.Polling
+                    if (polling?.useSystemBrowser == true) {
+                        PcButton(
+                            text = "在浏览器中打开",
+                            onClick = {
+                                val code = polling.deviceCode
+                                val url = code.verificationUriComplete.ifBlank { code.verificationUri }
+                                runCatching {
+                                    com.verse.explorer.app.util.IntentHelper.openUrl(context, url)
+                                }.onFailure {
+                                    authError = "无法打开系统浏览器，可手动访问：$url"
+                                }
+                            },
+                            variant = PcButtonVariant.OUTLINE
+                        )
+                    }
+                }
             }
         },
         dismissButton = {
-            PcButton(
-                text = if (step == 0) "取消" else "上一步",
-                onClick = {
-                    if (step == 0) onDismiss()
-                    else {
-                        step = 0
-                        deviceCodeResult = null
-                        authStatus = ""
-                        authError = null
-                        isAuthenticating = false
-                    }
-                },
-                enabled = !isAuthenticating && !isVerifying,
-                variant = PcButtonVariant.GHOST
-            )
+            if (step == 2 && isAuthenticating) {
+                PcButton(
+                    text = "取消登录",
+                    onClick = { viewModel.cancelMicrosoftLogin() },
+                    enabled = true,
+                    variant = PcButtonVariant.GHOST
+                )
+            } else {
+                PcButton(
+                    text = if (step == 0) "取消" else "上一步",
+                    onClick = {
+                        if (step == 0) onDismiss()
+                        else {
+                            step = 0
+                            deviceCodeResult = null
+                            authStatus = ""
+                            authError = null
+                            isAuthenticating = false
+                        }
+                    },
+                    enabled = !isAuthenticating && !isVerifying,
+                    variant = PcButtonVariant.GHOST
+                )
+            }
         }
     )
+}
+
+/**
+ * 微软登录浏览器选择：拿到设备码后弹出，系统浏览器 / 内置浏览器 / 取消。
+ * 黑白灰卡片风格与账号页一致，不引入多余强调色。
+ */
+@Composable
+private fun MicrosoftBrowserChoiceDialog(
+    userCode: String,
+    onSystemBrowser: () -> Unit,
+    onBuiltinBrowser: () -> Unit,
+    onCancel: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = VerseColors.PcBgCard,
+        titleContentColor = VerseColors.PcTextPrimary,
+        textContentColor = VerseColors.PcTextSecondary,
+        shape = RoundedCornerShape(12.dp),
+        title = { Text("选择登录方式", fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                Text(
+                    "验证码 $userCode 已复制到剪贴板。请选择在哪里打开微软授权页面：",
+                    fontSize = 12.sp,
+                    color = VerseColors.PcTextSecondary
+                )
+                Spacer(Modifier.height(12.dp))
+                MicrosoftBrowserOption(
+                    icon = Icons.Outlined.OpenInNew,
+                    title = "系统浏览器",
+                    desc = "用手机默认浏览器打开授权页，适合已登录微软账号的设备",
+                    onClick = onSystemBrowser
+                )
+                Spacer(Modifier.height(8.dp))
+                MicrosoftBrowserOption(
+                    icon = Icons.Outlined.Language,
+                    title = "内置浏览器",
+                    desc = "留在启动器内完成授权，不用切换应用",
+                    onClick = onBuiltinBrowser
+                )
+            }
+        },
+        confirmButton = {
+            PcButton(text = "取消", onClick = onCancel, variant = PcButtonVariant.GHOST)
+        }
+    )
+}
+
+@Composable
+private fun MicrosoftBrowserOption(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    desc: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = VerseColors.PcBgTertiary,
+        border = BorderStroke(1.dp, VerseColors.PcBorderSubtle)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = VerseColors.PcTextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = VerseColors.PcTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(2.dp))
+                Text(desc, color = VerseColors.PcTextMuted, fontSize = 11.sp)
+            }
+        }
+    }
 }
 
 private fun formatMicrosoftError(result: AuthResult): String {

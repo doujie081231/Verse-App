@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Flare
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Icon
@@ -53,7 +54,7 @@ import com.verse.explorer.app.ui.theme.VerseColors
  * 资源中心：左侧分类栏 + 右侧原有页面。
  *
  * 原来的「下载」入口并进来，作为第一个分类；右侧直接复用各页
- * （版本下载 / 整合包 / 模组 / 材质包 / 光影），保持用户已经熟悉的内容与交互，
+ * （版本下载 / 整合包 / 模组 / 资源包 / 地图 / 光影），保持用户已经熟悉的内容与交互，
  * 只把「在哪下载」这件事收敛成一处。
  *
  * 视觉上刻意只用黑白灰：底色卡片 + 1dp 描边，选中项「前景色填充 + 底色文字」反相，
@@ -69,9 +70,9 @@ private val RESOURCE_ENTRIES = listOf(
     ResourceEntry("版本", Icons.Outlined.Download, "resources_versions"),
     ResourceEntry("整合包", Icons.Outlined.Inventory2, "resources_modpacks"),
     ResourceEntry("模组", Icons.Outlined.Extension, "resources_mods"),
-    ResourceEntry("材质包", Icons.Outlined.Palette, "resources_resourcepacks"),
-    ResourceEntry("光影", Icons.Outlined.Flare, "resources_shaders"),
-    ResourceEntry("插件", Icons.Outlined.Widgets, "resources_plugins")
+    ResourceEntry("资源包", Icons.Outlined.Palette, "resources_resourcepacks"),
+    ResourceEntry("地图", Icons.Outlined.Map, "resources_maps"),
+    ResourceEntry("光影", Icons.Outlined.Flare, "resources_shaders")
 )
 
 @Composable
@@ -149,8 +150,8 @@ fun ResourcesScreen(navController: NavHostController) {
                 1 -> ModpacksScreen(navController)
                 2 -> ModsScreen(navController)
                 3 -> ResourcePacksScreen(navController)
-                4 -> ShadersScreen(navController)
-                5 -> PluginsScreen(navController)
+                4 -> MapsScreen(navController)
+                5 -> ShadersScreen(navController)
             }
         }
     }

@@ -62,7 +62,7 @@ sealed class Screen(
     object ResourcePacks : Screen("resourcepacks", "材质包", Icons.Outlined.Palette, Icons.Filled.Palette)
     object Shaders : Screen("shaders", "光影", Icons.Outlined.Flare, Icons.Filled.Flare)
     object Lan : Screen("lan", "联机", Icons.Outlined.Wifi, Icons.Filled.Wifi)
-    object Transfer : Screen("transfer", "传输", Icons.Outlined.SwapHoriz, Icons.Filled.SwapHoriz)
+    object Plugins : Screen("plugins", "插件", Icons.Outlined.Widgets, Icons.Filled.Widgets)
     object Accounts : Screen("accounts", "账户", Icons.Outlined.Person, Icons.Filled.Person)
     object Settings : Screen("settings", "设置", Icons.Outlined.Settings, Icons.Filled.Settings)
     object Java : Screen("java", "Java", Icons.Outlined.Code, Icons.Filled.Code)
@@ -84,13 +84,13 @@ internal data class NavItem(
     val route: String get() = screen?.route.orEmpty()
 }
 
-// 顶部横向导航：下载并入「资源」，模组/整合包/材质包/光影改为资源中心的左侧分类，
-// 一级入口因此从 7 个收敛到 6 个，横向排开不至于挤满屏宽
+// 顶部横向导航：下载并入「资源」，模组/整合包/资源包/地图/光影改为资源中心的左侧分类；
+// 插件中心（原「传输」位置）放一级入口，横向排开不至于挤满屏宽
 internal val mainNavItems = listOf(
     NavItem(screen = Screen.Home, icon = Icons.Outlined.Home, label = "主页"),
     NavItem(screen = Screen.Resources, icon = Icons.Outlined.Widgets, label = "资源"),
     NavItem(screen = Screen.Lan, icon = Icons.Outlined.Wifi, label = "联机"),
-    NavItem(screen = Screen.Transfer, icon = Icons.Outlined.SwapHoriz, label = "传输"),
+    NavItem(screen = Screen.Plugins, icon = Icons.Outlined.Widgets, label = "插件"),
     NavItem(screen = Screen.Accounts, icon = Icons.Outlined.Person, label = "账户"),
     NavItem(screen = Screen.Settings, icon = Icons.Outlined.Settings, label = "设置"),
     // 问题反馈：改横向导航时漏掉了，加回（原先挂在侧边栏底部的 footer 项）
@@ -350,7 +350,7 @@ fun MainScreen(
             composable(Screen.Accounts.route) { AccountsScreen(navController) }
             composable("skin_library") { SkinLibraryScreen(navController) }
             composable(Screen.Lan.route) { LanScreen(navController) }
-            composable(Screen.Transfer.route) { TransferScreen() }
+            composable(Screen.Plugins.route) { PluginsScreen(navController) }
             composable(Screen.Java.route) { JavaScreen(navController) }
             composable(Screen.Console.route) { ConsoleScreen(navController) }
             composable("installed_versions") {
@@ -389,6 +389,11 @@ fun MainScreen(
                 val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
                 val source = backStackEntry.arguments?.getString("source") ?: "modrinth"
                 ModDetailScreen(navController, projectId, "shader", source)
+            }
+            composable("world_detail/{projectId}?source={source}") { backStackEntry ->
+                val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
+                val source = backStackEntry.arguments?.getString("source") ?: "curseforge"
+                ModDetailScreen(navController, projectId, "world", source)
             }
         }
         }

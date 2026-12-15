@@ -69,7 +69,7 @@ class ResourceRepository(
                 }
             } else null
 
-            val mrDeferred = if (source.isBlank() || source == "modrinth") {
+            val mrDeferred = if (projectType != "world" && (source.isBlank() || source == "modrinth")) {
                 requested++
                 async {
                     runCatching {
@@ -331,8 +331,84 @@ class ResourceRepository(
         "resourcepack" -> "resourcepacks"
         "shader" -> "shaderpacks"
         "datapack" -> "datapacks"
+        "world" -> "saves"
         "modpack" -> null
         else -> "mods"
+    }
+
+    /**
+     * 安装地图（世界）到选中的多个版本：
+     *
+     * CurseForge 的 world 文件是 zip 存档包，不能像资源包那样原样丢进 `saves/`——
+     * 游戏只认 `saves/<世界名>/level.dat` 这样的目录。这里下载并校验 zip 后，
+     * 按版本隔离规则解压到 `versions/<id>/saves` 或全局 `saves`，重名自动编号不覆盖。
+     *
+     * @return 各版本写入的世界目录
+     */
+    suspend fun installWorldForVersions(
+        version: ResourceVersion,
+        targetVersionIds: List<String>,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (downloaded: Long, total: Long, speed: Long) -> Unit = { _, _, _ -> }
+    ): Result<List<File>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val primaryFile = version.primaryFile ?: version.files.firstOrNull()
+                ?: throw Exception("该版本没有可下载的文件")
+            if (primaryFile.url.isBlank()) {
+                throw Exception("下载链接为空，该资源可能暂时不可用")
+            }
+            if (targetVersionIds.isEmpty()) throw Exception("没有选择安装到的版本")
+            val safeName = (primaryFile.filename.ifBlank { "${version.id}.zip" })
+                .replace(Regex("""[^a-zA-Z0-9._\-]"""), "_")
+            val cacheDir = File(context.cacheDir, "assets").apply { mkdirs() }
+            val cacheFile = File(cacheDir, "world_${primaryFile.sha1.ifBlank { safeName }}")
+            try {
+                val download = smartClient.download(
+                    originalUrl = primaryFile.url,
+                    targetFile = cacheFile,
+                    expectedSha1 = primaryFile.sha1.ifBlank { null },
+                    knownSize = primaryFile.size,
+                    isCancelled = isCancelled,
+                    onProgress = { onProgress(it.downloaded, it.total, it.speed) }
+                )
+                if (download.isFailure) {
+                    cacheFile.delete()
+                    throw download.exceptionOrNull() ?: IOException("下载失败: ${primaryFile.filename.ifBlank { safeName }}")
+                }
+                if (!isValidZip(cacheFile)) {
+                    cacheFile.delete()
+                    throw IOException("下载的文件不是有效的 zip 存档包: ${primaryFile.filename.ifBlank { safeName }}")
+                }
+                val versionsDir = GameConfig.getVersionsDir(GameConfig.getGameDir(context))
+                val gameDir = GameConfig.getGameDir(context)
+                val worldNameHint = safeName
+                    .removeSuffix(".zip").removeSuffix(".ZIP")
+                    .ifBlank { version.versionNumber.ifBlank { version.name } }
+                val installed = mutableListOf<File>()
+                targetVersionIds.forEach { versionId ->
+                    val isolated = runCatching {
+                        val s = com.verse.explorer.core.data.VersionSettingsRepository(context)
+                            .getVersionSettings(versionId)
+                        s.usesGlobal || s.isolateGameDir
+                    }.getOrDefault(true)
+                    val savesDir = if (isolated) {
+                        File(versionsDir, "$versionId/saves")
+                    } else {
+                        File(gameDir, "saves")
+                    }
+                    val manager = com.verse.explorer.core.world.WorldManager(
+                        savesDir = savesDir,
+                        backupsDir = File(context.cacheDir, "world_backups")
+                    )
+                    val name = manager.importWorldArchive(cacheFile, preferredName = worldNameHint)
+                        ?: throw IOException("地图解压失败：压缩包内未找到 level.dat")
+                    installed.add(File(savesDir, name))
+                }
+                installed
+            } finally {
+                cacheFile.delete()
+            }
+        }
     }
 
     /**

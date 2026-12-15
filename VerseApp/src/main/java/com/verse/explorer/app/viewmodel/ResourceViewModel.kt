@@ -42,7 +42,9 @@ class ResourceViewModel(
     private val _uiState = MutableStateFlow(
         ResourceUiState(
             selectedLoader = if (projectType == "mod") "自动" else "全部",
-            selectedVersion = if (projectType == "mod") "自动" else "全部"
+            selectedVersion = if (projectType == "mod") "自动" else "全部",
+            // 地图（世界）只有 CurseForge 提供下载源，Modrinth 没有对应类型
+            selectedSource = if (projectType == "world") "curseforge" else ""
         )
     )
     val uiState: StateFlow<ResourceUiState> = _uiState.asStateFlow()
@@ -185,7 +187,7 @@ class ResourceViewModel(
             sort = if (effectiveQuery.isEmpty()) "downloads" else "relevance",
             limit = pageSize,
             offset = offset,
-            source = state.selectedSource
+            source = if (projectType == "world") "curseforge" else state.selectedSource
         )
     }
 

@@ -60,13 +60,13 @@ fun VersionDetailScreen(
     var loadingLoader by remember { mutableStateOf(false) }
     var loaderError by remember { mutableStateOf<String?>(null) }
     // Fabric API（Modrinth P7dR8mSH）：选 Fabric 后按当前 MC 版本列出可装版本，默认选最新。
-    // 对齐 ZL2：FabricAPIVersions.fetchVersionList 过滤 version.gameVersions.contains(mcVersion)
-    // 后取 primary 文件，安装阶段作为附加模组下载进 mods。
+    // 过滤 version.gameVersions 含当前 MC 版本后取 primary 文件，安装阶段作为附加模组下载进 mods。
     var fabricApiVersions by remember { mutableStateOf<List<ResourceVersion>>(emptyList()) }
     var fabricApiSelectedId by remember { mutableStateOf<String?>(null) }
     var loadingFabricApi by remember { mutableStateOf(false) }
     var fabricApiError by remember { mutableStateOf<String?>(null) }
     var fabricApiExpanded by remember { mutableStateOf(false) }
+    var fabricApiExpandedAll by remember { mutableStateOf(false) }
     var isLoadingVersions by remember { mutableStateOf(false) }
     var versionInfoText by remember { mutableStateOf("") }
     var showNamingDialog by remember { mutableStateOf(false) }
@@ -310,8 +310,100 @@ fun VersionDetailScreen(
                                 loader = loader,
                                 selected = selectedLoader == loader.id,
                                 loading = loadingLoader && selectedLoader == loader.id,
-                                onClick = { selectedLoader = loader.id }
+                                onClick = {
+                                    selectedLoader = loader.id
+                                    // 选 Fabric 时把紧贴其下的 Fabric API 选择展开
+                                    if (loader.id == "fabric") fabricApiExpanded = true
+                                }
                             )
+                            // Fabric API 和 Fabric 排在一起：直接挂在 Fabric 卡片下方，展开后选版本
+                            if (loader.id == "fabric" && selectedLoader == "fabric") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(VerseColors.PcBgCard)
+                                        .clickable(enabled = fabricApiVersions.isNotEmpty()) {
+                                            fabricApiExpanded = !fabricApiExpanded
+                                            if (!fabricApiExpanded) fabricApiExpandedAll = false
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "Fabric API",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = VerseColors.PcTextPrimary
+                                            )
+                                            val selectedApi = fabricApiVersions.firstOrNull { it.id == fabricApiSelectedId }
+                                            Text(
+                                                when {
+                                                    loadingFabricApi -> "正在获取适配 $versionId 的版本..."
+                                                    fabricApiError != null -> fabricApiError!!
+                                                    fabricApiVersions.isEmpty() -> "没有适配 $versionId 的 Fabric API 版本"
+                                                    selectedApi != null ->
+                                                        "已选 ${selectedApi.versionNumber.ifBlank { selectedApi.name }} · 很多模组依赖，不装可能进不了游戏"
+                                                    else -> "不安装（部分模组可能无法启动）"
+                                                },
+                                                fontSize = 11.sp,
+                                                color = if (fabricApiError != null) VerseColors.PcRed else VerseColors.PcTextMuted,
+                                                modifier = Modifier.padding(top = 2.dp)
+                                            )
+                                        }
+                                        if (loadingFabricApi) {
+                                            RoseLoader(
+                                                modifier = Modifier.size(16.dp),
+                                                size = 16.dp,
+                                                color = VerseColors.PcAccent
+                                            )
+                                        } else if (fabricApiVersions.isNotEmpty()) {
+                                            Icon(
+                                                imageVector = if (fabricApiExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                                contentDescription = if (fabricApiExpanded) "收起" else "展开",
+                                                tint = VerseColors.PcTextSecondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    if (fabricApiExpanded && fabricApiVersions.isNotEmpty()) {
+                                        val fabricApiOption = detailLoaderOptions.find { it.id == "fabric" }!!
+                                        val shown = if (fabricApiExpandedAll) fabricApiVersions else fabricApiVersions.take(5)
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            LoaderVersionCard(
+                                                loader = fabricApiOption,
+                                                version = LoaderVersion(version = "不安装 Fabric API"),
+                                                selected = fabricApiSelectedId == null,
+                                                onClick = { fabricApiSelectedId = null }
+                                            )
+                                            shown.forEach { v ->
+                                                LoaderVersionCard(
+                                                    loader = fabricApiOption,
+                                                    version = LoaderVersion(
+                                                        version = v.versionNumber.ifBlank { v.name },
+                                                        type = v.releaseType
+                                                    ),
+                                                    selected = fabricApiSelectedId == v.id,
+                                                    onClick = { fabricApiSelectedId = v.id }
+                                                )
+                                            }
+                                        }
+                                        if (fabricApiVersions.size > 5) {
+                                            Text(
+                                                text = if (fabricApiExpandedAll) "收起" else "展开全部 ${fabricApiVersions.size} 个版本",
+                                                fontSize = 12.sp,
+                                                color = VerseColors.PcAccent,
+                                                modifier = Modifier
+                                                    .padding(top = 2.dp)
+                                                    .clickable { fabricApiExpandedAll = !fabricApiExpandedAll }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -331,68 +423,6 @@ fun VersionDetailScreen(
                                     version = lv,
                                     selected = selectedLoaderVersion == lv.version,
                                     onClick = { selectedLoaderVersion = lv.version }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Fabric API 选择（对齐 ZL2：Fabric 加载器旁边给 Fabric API 版本列表）
-                if (selectedLoader == "fabric") {
-                    item {
-                        Spacer(Modifier.height(4.dp))
-                        VersionDetailSectionTitle("Fabric API（推荐）")
-                        Text(
-                            text = "很多模组依赖 Fabric API，不装会在启动或进世界时报错。默认已选最新适配版本，不需要可取消勾选。",
-                            fontSize = 11.sp,
-                            color = VerseColors.PcTextMuted,
-                            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
-                        )
-                        if (loadingFabricApi) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RoseLoader(
-                                    modifier = Modifier.size(16.dp),
-                                    size = 16.dp,
-                                    color = VerseColors.PcAccent
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("正在获取 Fabric API 版本...", fontSize = 12.sp, color = VerseColors.PcTextMuted)
-                            }
-                        } else if (fabricApiError != null) {
-                            Text(fabricApiError!!, color = VerseColors.PcRed, fontSize = 12.sp)
-                        } else if (fabricApiVersions.isEmpty()) {
-                            Text("没有适配 $versionId 的 Fabric API 版本", fontSize = 12.sp, color = VerseColors.PcTextMuted)
-                        } else {
-                            val fabricApiOption = detailLoaderOptions.find { it.id == "fabric" }!!
-                            val shown = if (fabricApiExpanded) fabricApiVersions else fabricApiVersions.take(3)
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                // 「不安装」与具体版本二选一，默认选中最新
-                                LoaderVersionCard(
-                                    loader = fabricApiOption,
-                                    version = LoaderVersion(version = "不安装 Fabric API"),
-                                    selected = fabricApiSelectedId == null,
-                                    onClick = { fabricApiSelectedId = null }
-                                )
-                                shown.forEach { v ->
-                                    LoaderVersionCard(
-                                        loader = fabricApiOption,
-                                        version = LoaderVersion(
-                                            version = v.versionNumber.ifBlank { v.name },
-                                            type = v.releaseType
-                                        ),
-                                        selected = fabricApiSelectedId == v.id,
-                                        onClick = { fabricApiSelectedId = v.id }
-                                    )
-                                }
-                            }
-                            if (fabricApiVersions.size > 3) {
-                                Text(
-                                    text = if (fabricApiExpanded) "收起" else "展开全部 ${fabricApiVersions.size} 个版本",
-                                    fontSize = 12.sp,
-                                    color = VerseColors.PcAccent,
-                                    modifier = Modifier
-                                        .padding(top = 6.dp)
-                                        .clickable { fabricApiExpanded = !fabricApiExpanded }
                                 )
                             }
                         }

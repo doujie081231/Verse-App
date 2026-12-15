@@ -72,7 +72,7 @@ fun ResourcePacksScreen(
                 PcCompactSearchField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = "搜索材质包...",
+                    placeholder = "搜索资源包...",
                     onSearch = { viewModel.search(searchQuery) },
                     modifier = Modifier.weight(1.2f)
                 )
@@ -105,7 +105,7 @@ fun ResourcePacksScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "共 ${uiState.totalHits} 个材质包",
+                    text = "共 ${uiState.totalHits} 个资源包",
                     style = MaterialTheme.typography.labelSmall,
                     color = VerseColors.PcTextMuted,
                     fontSize = 11.sp
@@ -171,7 +171,7 @@ fun ResourcePacksScreen(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "加载材质包中...",
+                            text = "加载资源包中...",
                             style = MaterialTheme.typography.bodyMedium,
                             color = VerseColors.PcTextMuted
                         )

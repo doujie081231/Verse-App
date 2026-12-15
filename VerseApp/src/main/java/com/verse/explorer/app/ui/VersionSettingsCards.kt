@@ -69,7 +69,7 @@ internal typealias VS = VersionSettingsRepository.VersionSettings
 internal enum class ManagePage(val label: String, val icon: ImageVector) {
     OVERVIEW("版本概览", Icons.Outlined.Widgets),
     CONFIG("版本配置", Icons.Outlined.Build),
-    LOADER("安装加载器", Icons.Outlined.Sync),
+    LOADER("添加加载器", Icons.Outlined.Sync),
     MODS("模组管理", Icons.Outlined.Extension),
     RESOURCEPACKS("材质包管理", Icons.Outlined.Palette),
     SHADERS("光影包管理", Icons.Outlined.Flare),

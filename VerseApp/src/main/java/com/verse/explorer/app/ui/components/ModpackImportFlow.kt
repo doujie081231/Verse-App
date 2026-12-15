@@ -118,7 +118,8 @@ fun ModpackImportFlow(
             val result = ModpackInstaller.installModpack(
                 gameDir = gameDir,
                 zipFile = file,
-                name = name
+                name = name,
+                context = context.applicationContext
             ) { ev -> modpackChannel.trySend(ev) }
             result.fold(
                 onSuccess = {
@@ -179,7 +180,9 @@ fun ModpackImportFlow(
         modpackState = ModpackInstallUiState(visible = true, title = name).withFixedStageRows()
         modpackJob = scope.launch {
             val gameDir2 = GameConfig.getGameDir(context.applicationContext)
-            val result = ModpackInstaller.installModpack(gameDir2, file, name) { ev -> modpackChannel.trySend(ev) }
+            val result = ModpackInstaller.installModpack(
+                gameDir2, file, name, context = context.applicationContext
+            ) { ev -> modpackChannel.trySend(ev) }
             result.fold(
                 onSuccess = {
                     cleanupZip(file)
@@ -216,7 +219,7 @@ fun ModpackImportFlow(
         )
     }
 
-    // ===== 整合包兼容性提示（对齐 ZL2：确认即装，取消则放弃并清理缓存包）=====
+    // ===== 整合包兼容性提示（确认即装，取消则放弃并清理缓存包）=====
     pendingCompatName?.let { name ->
         ModpackCompatWarningDialog(
             onDismiss = {
@@ -231,7 +234,7 @@ fun ModpackImportFlow(
         )
     }
 
-    // ===== 安装进度弹窗（对齐版本下载：分阶段任务流）=====
+    // ===== 安装进度弹窗（与版本下载一致：分阶段任务流）=====
     if (modpackState.visible) {
         val running = modpackState.phase == ModpackInstallPhase.INSTALLING
         Dialog(onDismissRequest = {

@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.verse.explorer.app.ui.ArchCompatibility
+import com.verse.explorer.app.ui.ArchMismatchScreen
 import com.verse.explorer.app.ui.AGREEMENT_VERSION
 import com.verse.explorer.app.ui.DisplayNotch
 import com.verse.explorer.app.ui.MainScreen
@@ -63,6 +65,8 @@ class MainActivity : ComponentActivity() {
 
     private val eulaAgreed = mutableStateOf(false)
     private val permissionGranted = mutableStateOf(false)
+    /** 打包架构与设备 ABI 是否匹配：不匹配时整屏停在架构错误页，不进入解压/引导流程 */
+    private val archMismatch = !ArchCompatibility.isCompatible()
     /** 运行时检查完成标志（MainLaunchCoordinator 读写） */
     internal val setupComplete = mutableStateOf(false)
     /** 启动页状态检查完成标志（MainLaunchCoordinator 读写） */
@@ -148,7 +152,7 @@ class MainActivity : ComponentActivity() {
         eulaAgreed.value = agreedBefore && !onboardingPending
         permissionGranted.value = hasStoragePermission(this)
 
-        if (eulaAgreed.value && permissionGranted.value) {
+        if (!archMismatch && eulaAgreed.value && permissionGranted.value) {
             launchCoordinator.checkRuntimeAsync()
         }
 
@@ -156,7 +160,7 @@ class MainActivity : ComponentActivity() {
         // 只在冷启动跑（savedInstanceState == null）：横屏翻转会重建 Activity，
         // 不判断的话每次转屏都会重跑一遍脚本。延迟 2.5 秒避开冷启动高峰，
         // 整段包 runCatching —— 脚本写错绝不能让启动器起不来。
-        if (savedInstanceState == null && eulaAgreed.value) {
+        if (savedInstanceState == null && eulaAgreed.value && !archMismatch) {
             window.decorView.postDelayed({
                 runCatching {
                     com.verse.explorer.app.plugin.PluginScriptRunner.runHook(
@@ -229,7 +233,7 @@ class MainActivity : ComponentActivity() {
                     // 必须同时盯 eulaAgreed：老用户重走引导事件时，onCreate 里因为协议「未同意」
                     // 跳过了检查，同意那一刻若没人再触发，就会永远卡在「正在检查运行环境」。
                     LaunchedEffect(eulaAgreed.value, permissionGranted.value) {
-                        if (eulaAgreed.value && permissionGranted.value && !stateChecked.value) {
+                        if (!archMismatch && eulaAgreed.value && permissionGranted.value && !stateChecked.value) {
                             launchCoordinator.checkRuntimeAsync()
                         }
                     }
@@ -250,6 +254,8 @@ class MainActivity : ComponentActivity() {
                     // 首启链路的阶段。用枚举 + AnimatedContent，而不是一串 if + return@Box：
                     // 原来的写法是硬切，一帧内整屏换掉，观感上就是「闪一下」。
                     val stage = when {
+                        // 架构不匹配最优先：后面所有初始化（解压运行时、引导）都不走
+                        archMismatch -> OnboardingStage.ArchMismatch
                         showIntro -> OnboardingStage.Intro
                         showEula -> OnboardingStage.Agreement
                         showPermission -> OnboardingStage.Permission
@@ -273,6 +279,8 @@ class MainActivity : ComponentActivity() {
                         label = "onboarding"
                     ) { current ->
                         when (current) {
+                            OnboardingStage.ArchMismatch -> ArchMismatchScreen(onExit = { finishAffinity() })
+
                             OnboardingStage.Intro -> IntroScreen(onContinue = { introFinished = true })
 
                             OnboardingStage.Agreement -> AgreementScreen(
@@ -369,4 +377,4 @@ class MainActivity : ComponentActivity() {
 }
 
 /** 首启链路的阶段；仅用于动画过渡的目标状态，业务判定仍在 LaunchedEffect / 状态变量里 */
-private enum class OnboardingStage { Intro, Agreement, Permission, Setup, Loading, Main }
+private enum class OnboardingStage { ArchMismatch, Intro, Agreement, Permission, Setup, Loading, Main }

@@ -239,10 +239,8 @@ fun VersionSettingsScreen(
                 SubPageRailItem(ManagePage.CONFIG, page == ManagePage.CONFIG) {
                     page = ManagePage.CONFIG
                 }
-                SubPageRailItem(ManagePage.LOADER, selected = false) {
-                    // 跳现有版本详情页的加载器安装，传入底层原版版本号
-                    val base = version?.inheritsFrom?.takeIf { it.isNotBlank() } ?: versionId
-                    navController.navigate("version_detail/$base?type=release&url=")
+                SubPageRailItem(ManagePage.LOADER, page == ManagePage.LOADER) {
+                    page = ManagePage.LOADER
                 }
                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
                     HorizontalDivider(modifier = Modifier.width(44.dp))
@@ -393,7 +391,7 @@ fun VersionSettingsScreen(
         )
     }
 
-    // 重命名版本：目录、版本 json 文件名与 json 内 id 字段、当前选中记录、元数据一并迁移
+    // 重命名版本：目录、版本 json 文件名与 json 内 id 字段、当前选中记录、元数据一并更新
     if (showRenameDialog) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },

@@ -229,8 +229,8 @@ val verseHomeGuideSteps: List<GuideStep> = listOf(
     GuideStep(
         anchor = GuideAnchors.navItem("resources"),
         title = "资源",
-        text = "资源中心，所有下载都从这里进：版本、模组、整合包、材质包、光影，左侧分类切换。\n" +
-            "搜到的东西能直接装进对应版本；材质包和光影也可以选择装给 Rust 版。",
+        text = "资源中心，所有下载都从这里进：版本、模组、整合包、资源包、地图、光影，左侧分类切换。\n" +
+            "搜到的东西能直接装进对应版本；资源包和光影也可以选择装给 Rust 版。",
         route = "resources"
     ),
     GuideStep(
@@ -241,11 +241,11 @@ val verseHomeGuideSteps: List<GuideStep> = listOf(
         route = "lan"
     ),
     GuideStep(
-        anchor = GuideAnchors.navItem("transfer"),
-        title = "传输",
-        text = "和电脑（VersePC2）或其他设备互传文件，不需要数据线。\n" +
-            "发送方拿到 8 位识别码，接收方输进去就连上，点对点直传并做 SHA-256 校验，服务器不中转文件内容。",
-        route = "transfer"
+        anchor = GuideAnchors.navItem("plugins"),
+        title = "插件",
+        text = "插件中心：发现和安装扩展插件，给启动器加新页面、新功能。\n" +
+            "安装前会校验包名、签名与架构；也可以从本地 zip 或 GitHub 仓库安装。",
+        route = "plugins"
     ),
     GuideStep(
         anchor = GuideAnchors.navItem("accounts"),

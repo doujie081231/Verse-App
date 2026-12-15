@@ -27,8 +27,11 @@ import kotlinx.coroutines.launch
 sealed class MicrosoftLoginState {
     data object Idle : MicrosoftLoginState()
 
-    /** 已取到设备码，正在内置浏览器页面等待用户完成授权 */
-    data class Polling(val deviceCode: DeviceCodeResponse) : MicrosoftLoginState()
+    /** 已取到设备码，正在等待用户在浏览器完成授权（[useSystemBrowser] = 系统浏览器 / 内置浏览器） */
+    data class Polling(
+        val deviceCode: DeviceCodeResponse,
+        val useSystemBrowser: Boolean = false
+    ) : MicrosoftLoginState()
 
     /** 设备码授权完成，正在执行认证链 */
     data class Authenticating(val status: AsyncStatus) : MicrosoftLoginState()
@@ -123,15 +126,22 @@ class AccountsViewModel(application: Application) : AndroidViewModel(application
 
     /**
      * 轮询设备码授权 → 完整认证链 → 保存账号。
-     * 轮询期间用户在内置浏览器页完成验证；离开浏览器页时调用 [cancelMicrosoftLogin]。
+     *
+     * @param useSystemBrowser true = 用户在系统浏览器里完成授权（页面留在添加账户弹窗，
+     *        不因为切到浏览器/离开内置页而取消）；false = 内置浏览器页授权，离开该页由
+     *        [cancelMicrosoftLogin] 取消。
      */
-    fun startMicrosoftLogin(deviceCode: DeviceCodeResponse) {
+    fun startMicrosoftLogin(deviceCode: DeviceCodeResponse, useSystemBrowser: Boolean = false) {
         if (microsoftLoginJob?.isActive == true) {
             VerseLogger.warn("微软登录：上次轮询仍在进行，忽略重复启动", "MsaLogin")
             return
         }
-        VerseLogger.info("微软登录：启动认证轮询 user_code=${deviceCode.userCode} verification_uri=${deviceCode.verificationUri}（应已同步打开内置浏览器页）", "MsaLogin")
-        _microsoftLoginState.value = MicrosoftLoginState.Polling(deviceCode)
+        VerseLogger.info(
+            "微软登录：启动认证轮询 user_code=${deviceCode.userCode} verification_uri=${deviceCode.verificationUri} " +
+                "browserMode=${if (useSystemBrowser) "system" else "builtin"}",
+            "MsaLogin"
+        )
+        _microsoftLoginState.value = MicrosoftLoginState.Polling(deviceCode, useSystemBrowser)
         microsoftLoginJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val token = msAuth.awaitDeviceAuth(deviceCode)
@@ -159,7 +169,7 @@ class AccountsViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             } catch (e: CancellationException) {
-                VerseLogger.warn("微软登录：流程被取消（用户离开浏览器页）", "MsaLogin")
+                VerseLogger.warn("微软登录：流程被取消（用户取消或离开浏览器页）", "MsaLogin")
                 _microsoftLoginState.value = MicrosoftLoginState.Cancelled
             } catch (e: Exception) {
                 VerseLogger.error("微软登录：流程异常 ${e.javaClass.simpleName}: ${e.message}", "MsaLogin")
@@ -169,7 +179,7 @@ class AccountsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun cancelMicrosoftLogin() {
-        VerseLogger.warn("微软登录：取消（返回/离开浏览器页）", "MsaLogin")
+        VerseLogger.warn("微软登录：用户取消登录流程", "MsaLogin")
         microsoftLoginJob?.cancel()
         microsoftLoginJob = null
         _microsoftLoginState.value = MicrosoftLoginState.Cancelled

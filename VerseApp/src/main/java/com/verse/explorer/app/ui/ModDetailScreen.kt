@@ -903,9 +903,16 @@ fun ModDetailScreen(
             task = { onProgress, isCancelled ->
                 var ok = true
                 if (targetVersions.isNotEmpty()) {
-                    ok = repository.downloadVersionForVersions(
-                        projectType, ver, targetVersions.map { it.id }, isCancelled, onProgress
-                    ).isSuccess
+                    ok = if (projectType == "world") {
+                        // 地图是 zip 存档包：解压成 saves/<世界名>/level.dat，而不是原样复制 zip
+                        repository.installWorldForVersions(
+                            ver, targetVersions.map { it.id }, isCancelled, onProgress
+                        ).isSuccess
+                    } else {
+                        repository.downloadVersionForVersions(
+                            projectType, ver, targetVersions.map { it.id }, isCancelled, onProgress
+                        ).isSuccess
+                    }
                 }
                 // Rust 版没有 versions/<id>，落盘走家目录下的 resourcepacks/shaderpacks
                 if (ok && alsoHorizon) {
@@ -975,6 +982,7 @@ fun ModDetailScreen(
         "modpack" -> "整合包"
         "resourcepack" -> "资源包"
         "shader" -> "光影"
+        "world" -> "地图"
         else -> "模组"
     }
     val sourceLabel = if (source == "curseforge") "CurseForge" else "Modrinth"
@@ -1248,7 +1256,7 @@ fun ModDetailScreen(
                             onInstall = { beginInstall() },
                             deps = deps,
                             depDetails = depDetails,
-                            showDeps = projectType != "modpack",
+                            showDeps = projectType != "modpack" && projectType != "world",
                             onOpenDependency = { dep ->
                                 try {
                                     navController.navigate("mod_detail/${dep.projectId}?source=${dep.source}")

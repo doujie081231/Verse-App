@@ -28,8 +28,13 @@ android {
         applicationId = "com.verse.explorer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 260
-        versionName = "1.7.5"
+        versionCode = 261
+        versionName = "1.7.6-test"
+
+        // 把打包时选定的目标架构写进 BuildConfig，启动时与设备 ABI 比对，
+        // 装错架构的包（例如 arm64 包跑在 32 位设备上）直接进错误页而不是闪退
+        val buildArch = System.getProperty("arch", "all")
+        buildConfigField("String", "BUILD_ARCH", "\"$buildArch\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -84,6 +89,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     // backdrop 2.0.0 的依赖会触发 lifecycle lint 误报,曾导致 lint 检查直接崩溃

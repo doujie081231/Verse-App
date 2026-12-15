@@ -222,6 +222,85 @@ class WorldManager(private val savesDir: File, private val backupsDir: File) {
         return worldName
     }
 
+    /**
+     * 从下载的地图压缩包导入世界：
+     * 地图包的 `level.dat` 可能在根目录，也可能包在一层或多层文件夹里（如 `地图名/level.dat`）。
+     * 这里先定位最浅的 `level.dat`，只解压它所在目录下的内容并去掉外层前缀，
+     * 最终落成 `saves/<世界名>/level.dat`。重名时自动改用 `名字 (2)`…，不覆盖已有存档。
+     *
+     * @return 实际写入的世界目录名；失败返回 null
+     */
+    fun importWorldArchive(
+        sourceFile: File,
+        preferredName: String? = null,
+        overwrite: Boolean = false
+    ): String? {
+        if (!sourceFile.exists()) return null
+        return runCatching {
+            // 第一遍：扫描 zip 找最浅的 level.dat 作为世界根目录
+            var prefix: String? = null
+            ZipInputStream(sourceFile.inputStream().buffered()).use { zipIn ->
+                var entry = zipIn.nextEntry
+                while (entry != null) {
+                    val name = entry.name.replace('\\', '/').trimStart('/')
+                    if (!entry.isDirectory && (name == "level.dat" || name.endsWith("/level.dat"))) {
+                        val candidate = name.removeSuffix("level.dat")
+                        if (prefix == null || candidate.length < prefix.length) prefix = candidate
+                    }
+                    zipIn.closeEntry()
+                    entry = zipIn.nextEntry
+                }
+            }
+            val rootPrefix = prefix ?: return null
+            val folderHint = rootPrefix.trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
+            val safePreferred = preferredName?.trim()?.takeIf { it.isNotEmpty() }?.let { sanitizeWorldName(it) }
+            val baseName = safePreferred?.takeIf { it.isNotBlank() } ?: folderHint ?: sanitizeWorldName(sourceFile.nameWithoutExtension)
+            val worldName = when {
+                overwrite -> baseName
+                !File(savesDir, baseName).exists() -> baseName
+                else -> uniqueWorldName(baseName)
+            }
+            val worldDir = File(savesDir, worldName)
+            if (worldDir.exists()) worldDir.deleteRecursively()
+            worldDir.mkdirs()
+
+            // 第二遍：只解压 rootPrefix 下的内容并剥掉外层目录
+            ZipInputStream(sourceFile.inputStream().buffered()).use { zipIn ->
+                var entry = zipIn.nextEntry
+                while (entry != null) {
+                    val rawName = entry.name.replace('\\', '/').trimStart('/')
+                    if (rawName.startsWith(rootPrefix)) {
+                        val rel = rawName.removePrefix(rootPrefix)
+                        if (rel.isNotEmpty()) {
+                            val file = File(worldDir, rel)
+                            if (!file.canonicalPath.startsWith(worldDir.canonicalPath)) {
+                                zipIn.closeEntry()
+                                entry = zipIn.nextEntry
+                                continue
+                            }
+                            if (entry.isDirectory) {
+                                file.mkdirs()
+                            } else {
+                                file.parentFile?.mkdirs()
+                                file.outputStream().use { out -> zipIn.copyTo(out) }
+                            }
+                        }
+                    }
+                    zipIn.closeEntry()
+                    entry = zipIn.nextEntry
+                }
+            }
+            if (!File(worldDir, "level.dat").exists()) {
+                worldDir.deleteRecursively()
+                return null
+            }
+            worldName
+        }.getOrNull()
+    }
+
+    private fun sanitizeWorldName(name: String): String =
+        name.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().take(64)
+
     /** 生成不冲突的存档目录名：`名字 (2)`、`名字 (3)`… */
     fun uniqueWorldName(baseName: String): String {
         if (!File(savesDir, baseName).exists()) return baseName
