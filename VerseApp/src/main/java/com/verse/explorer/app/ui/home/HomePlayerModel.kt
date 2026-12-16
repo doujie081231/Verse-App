@@ -1,12 +1,10 @@
 package com.verse.explorer.app.ui.home
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -16,18 +14,22 @@ import com.verse.explorer.app.player.PlayerModelView
 import com.verse.explorer.app.player.PlayerSkinLoader
 import com.verse.explorer.app.player.PlayerTapReaction
 import com.verse.explorer.core.account.Account
-import kotlin.math.PI
 
-/** 主页模型卡片的默认偏航角：露出正脸并略微侧身 */
+/** 主页模型默认偏航角：露出正脸并略微侧身 */
 private val HOME_MODEL_YAW = Math.toRadians(35.0).toFloat()
 
 /**
- * 主页玩家模型卡片内容：直接嵌入主页卡片网格，
- * 随账号切换刷新皮肤与披风，模型始终待机并响应点按互动。
- * 卡片本身由网格提供长按拖动与缩放反馈。
+ * 头像卡片内的玩家三维模型：
+ * 透明底直接叠在页面背景上，不绘制卡片表面；
+ * 水平拖动时切换行走动画并让目光跟随指针，松手恢复待机；
+ * 不注册点按手势，点击、双击与长按拖动全部交给外层卡片统一处理。
  */
 @Composable
-fun PlayerModelCardContent(account: Account?) {
+fun AccountModelContent(
+    account: Account?,
+    modifier: Modifier = Modifier,
+    dragYaw: Boolean = true
+) {
     val context = LocalContext.current
     val skinBytes by produceState<ByteArray?>(
         initialValue = null,
@@ -43,22 +45,17 @@ fun PlayerModelCardContent(account: Account?) {
     }
     val arm = if (account?.skinModel.equals("slim", ignoreCase = true)) ArmModel.Slim else null
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        PlayerModelView(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(6.dp),
-            skin = skinBytes,
-            cape = capeBytes,
-            arm = arm,
-            yaw = HOME_MODEL_YAW,
-            animation = PlayerAnimation.Idle,
-            tapReaction = PlayerTapReaction.Interact,
-            dragYaw = false,
-            superSample = 1.5f
-        )
-    }
+    PlayerModelView(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(4.dp),
+        skin = skinBytes,
+        cape = capeBytes,
+        arm = arm,
+        yaw = HOME_MODEL_YAW,
+        animation = PlayerAnimation.Idle,
+        tapReaction = PlayerTapReaction.None,
+        dragYaw = dragYaw,
+        superSample = 1.5f
+    )
 }

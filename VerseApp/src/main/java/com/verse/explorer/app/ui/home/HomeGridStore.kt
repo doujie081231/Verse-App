@@ -45,10 +45,24 @@ object HomeGridStore {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val json = prefs.getString(KEY_LAYOUT, null) ?: return null
         if (json.isBlank()) return null
-        return runCatching {
+        val snapshot = runCatching {
             gson.fromJson(json, HomeGridSnapshot::class.java)
-        }.getOrNull()?.takeIf { it.cards.isNotEmpty() }
+        }.getOrNull()?.takeIf { it.cards.isNotEmpty() } ?: return null
+        // 历史版本曾把玩家模型作为独立卡片写入布局，会额外占用纵向空间；
+        // 检测到该遗留记录时丢弃旧快照，按默认布局重新播种（模型改由头像卡片双击切换）
+        val legacyModel = snapshot.cards.any {
+            it.id == LEGACY_MODEL_ID || it.type == LEGACY_MODEL_TYPE
+        }
+        if (legacyModel) {
+            clear(context)
+            return null
+        }
+        return snapshot
     }
+
+    /** 历史独立模型卡片的固定 id 与类型 id */
+    private const val LEGACY_MODEL_ID = "system_player_model"
+    private const val LEGACY_MODEL_TYPE = "player_model_card"
 
     /** 清空布局快照 */
     fun clear(context: Context) {

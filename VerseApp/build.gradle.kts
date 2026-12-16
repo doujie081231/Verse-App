@@ -28,7 +28,7 @@ android {
         applicationId = "com.verse.explorer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 262
+        versionCode = 263
         versionName = "1.7.6-test"
 
         // 把打包时选定的目标架构写进 BuildConfig，启动时与设备 ABI 比对，

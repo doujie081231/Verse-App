@@ -1,5 +1,8 @@
 package com.verse.explorer.app.ui.home
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,30 +49,83 @@ data class HomeHubState(
     val currentVersion: com.verse.explorer.core.version.MinecraftVersion? = null,
     val currentVersionId: String? = null,
     val launching: Boolean = false,
+    /** 头像卡片当前是否展示三维模型（双击头像切换） */
+    val accountModelShown: Boolean = false,
     val onGoAccounts: () -> Unit = {},
     val onOpenVersions: () -> Unit = {},
-    val onLaunch: () -> Unit = {}
+    val onLaunch: () -> Unit = {},
+    val onToggleAccountModel: () -> Unit = {}
 )
 
 val LocalHomeHub = staticCompositionLocalOf { HomeHubState() }
 
 /**
- * 账户卡片：纯头像铺满卡片（未登录为添加账号虚线框），点按进入账户管理
+ * 账户卡片：默认铺满 2D 头像（未登录为添加账号虚线框），
+ * 单击进入账户管理，双击在 2D 头像与 3D 模型之间切换（带缩放渐隐过渡）；
+ * 3D 模型透明无底色，调整态只显示选中框，卡片本身仍由网格长按拖动。
  */
 @Composable
 fun CardState.AccountCardContent() {
     val hub = LocalHomeHub.current
     val currentInteraction by rememberUpdatedCardInteraction()
+    val account = hub.account
+    val showModel = hub.accountModelShown && account != null
+    val modelProgress by animateFloatAsState(
+        targetValue = if (showModel) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.86f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "accountModelProgress"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .guideAnchor(GuideAnchors.Account)
-            .homeCardTapDeferred {
-                if (currentInteraction == CardInteraction.Idle) hub.onGoAccounts()
-            }
+            .homeCardTapOrDoubleTap(
+                onTap = {
+                    if (currentInteraction == CardInteraction.Idle) hub.onGoAccounts()
+                },
+                onDoubleTap = {
+                    if (currentInteraction == CardInteraction.Idle && hub.account != null) {
+                        hub.onToggleAccountModel()
+                    }
+                }
+            )
     ) {
-        HomeAvatar(account = hub.account)
+        if (modelProgress < 0.999f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = modelProgress.coerceIn(0f, 1f)
+                        scaleX = 1f - 0.35f * p
+                        scaleY = 1f - 0.35f * p
+                        alpha = 1f - p
+                    }
+            ) {
+                HomeAvatar(account = account)
+            }
+        }
+        if (showModel || modelProgress > 0.002f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = modelProgress.coerceIn(0f, 1f)
+                        val scale = 0.55f + 0.45f * p
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = p
+                    }
+            ) {
+                AccountModelContent(
+                    account = account,
+                    dragYaw = showModel && interaction == CardInteraction.Idle
+                )
+            }
+        }
     }
 }
 

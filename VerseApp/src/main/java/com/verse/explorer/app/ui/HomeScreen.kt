@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +76,8 @@ fun HomeScreen(
     var selectedVersionId by remember { mutableStateOf<String?>(settingsLastVersion()) }
     var selectedAccount by remember { mutableStateOf<com.verse.explorer.core.account.Account?>(null) }
     var runningInstance by remember { mutableStateOf<RunningGame?>(null) }
+    // 头像卡片形态：false 为 2D 头像，true 为 3D 模型（双击头像切换）
+    var accountModelShown by rememberSaveable { mutableStateOf(false) }
 
     // 启动流程状态 -> 运行中卡片
     LaunchedEffect(launchState.phase) {
@@ -193,9 +196,13 @@ fun HomeScreen(
             currentVersion = selected,
             currentVersionId = selectedVersionId,
             launching = launchState.isLaunching,
+            accountModelShown = accountModelShown,
             onGoAccounts = { navController.navigate(Screen.Accounts.route) },
             onOpenVersions = { navController.navigate("installed_versions") },
-            onLaunch = { launchSafely(selectedVersionId) }
+            onLaunch = { launchSafely(selectedVersionId) },
+            onToggleAccountModel = {
+                if (selectedAccount != null) accountModelShown = !accountModelShown
+            }
         )
         CompositionLocalProvider(
             LocalHomeVersionActions provides homeActions,

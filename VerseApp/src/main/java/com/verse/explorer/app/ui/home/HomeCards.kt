@@ -9,6 +9,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import com.verse.explorer.cardgrid.model.CardInteraction
 import com.verse.explorer.cardgrid.model.CardLimits
@@ -32,9 +33,6 @@ object HomeCards {
 
     /** 启动卡片的类型 id */
     const val LAUNCH_CARD_TYPE_ID = "launch_card"
-
-    /** 玩家模型卡片的类型 id */
-    const val PLAYER_MODEL_CARD_TYPE_ID = "player_model_card"
 
     private val versionCardType = CardType(
         typeId = VERSION_CARD_TYPE_ID,
@@ -96,24 +94,9 @@ object HomeCards {
         }
     )
 
-    /** 玩家模型卡片：默认展示当前账号的三维模型，可自由拖动与缩放 */
-    private val playerModelCardType = CardType(
-        typeId = PLAYER_MODEL_CARD_TYPE_ID,
-        defaultSpan = IntOffset(8, 10),
-        limits = CardLimits(
-            minWidth = 6,
-            minHeight = 7,
-            maxWidth = 12,
-            maxHeight = 14
-        ),
-        content = {
-            PlayerModelCardContent(LocalHomeHub.current.account)
-        }
-    )
-
     /** 全部用户卡片类型 */
     val userCardTypes: List<CardType> = listOf(
-        versionCardType, accountCardType, currentVersionCardType, launchCardType, playerModelCardType
+        versionCardType, accountCardType, currentVersionCardType, launchCardType
     )
 
     /** 版本卡片类型 */
@@ -127,9 +110,6 @@ object HomeCards {
 
     /** 启动卡片类型 */
     fun launchCardType(): CardType = launchCardType
-
-    /** 玩家模型卡片类型 */
-    fun playerModelCardType(): CardType = playerModelCardType
 }
 
 /** 卡片内容的自身交互状态（实时感知拖动/缩放会话） */
@@ -169,59 +149,72 @@ internal fun Modifier.homeCardTap(onTap: () -> Unit): Modifier = pointerInput(Un
 }
 
 /**
- * 账户卡片的点按判定：单击延迟到双击判定窗口结束后执行，
+ * 账户卡片的点按/双击判定：单击延迟到双击判定窗口结束后执行；
  * 若窗口内出现落点接近的第二次点按，则视为双击并放弃单击操作。
+ * 回调通过 rememberUpdatedState 读取最新值，避免长按会话期间重组导致手势重启。
  */
-internal fun Modifier.homeCardTapDeferred(onTap: () -> Unit): Modifier = pointerInput(Unit) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        if (down.isConsumed) return@awaitEachGesture
-        val startPosition = down.position
-        val slopPx = viewConfiguration.touchSlop
-        val longPressMillis = viewConfiguration.longPressTimeoutMillis
-        var tapped = false
-        try {
-            withTimeout(longPressMillis) {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: continue
-                    if ((change.position - startPosition).getDistance() > slopPx) return@withTimeout
-                    if (!change.pressed) {
-                        tapped = true
-                        return@withTimeout
+@Composable
+internal fun Modifier.homeCardTapOrDoubleTap(
+    onTap: () -> Unit,
+    onDoubleTap: () -> Unit
+): Modifier {
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.isConsumed) return@awaitEachGesture
+            val startPosition = down.position
+            val slopPx = viewConfiguration.touchSlop
+            val longPressMillis = viewConfiguration.longPressTimeoutMillis
+            var tapped = false
+            try {
+                withTimeout(longPressMillis) {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: continue
+                        if ((change.position - startPosition).getDistance() > slopPx) return@withTimeout
+                        if (!change.pressed) {
+                            tapped = true
+                            return@withTimeout
+                        }
                     }
                 }
+            } catch (_: PointerEventTimeoutCancellationException) {
+                tapped = false
             }
-        } catch (_: PointerEventTimeoutCancellationException) {
-            tapped = false
-        }
-        if (!tapped) return@awaitEachGesture
-        var secondDetected = false
-        var secondCancelled = false
-        try {
-            withTimeout(viewConfiguration.doubleTapTimeoutMillis) {
-                val secondDown = awaitFirstDown(requireUnconsumed = false)
-                val secondStart = secondDown.position
-                if ((secondStart - startPosition).getDistance() > slopPx * 2) {
-                    secondCancelled = true
-                    return@withTimeout
-                }
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == secondDown.id } ?: continue
-                    if ((change.position - secondStart).getDistance() > slopPx) {
+            if (!tapped) return@awaitEachGesture
+            var secondDetected = false
+            var secondCancelled = false
+            try {
+                withTimeout(viewConfiguration.doubleTapTimeoutMillis) {
+                    val secondDown = awaitFirstDown(requireUnconsumed = false)
+                    val secondStart = secondDown.position
+                    if ((secondStart - startPosition).getDistance() > slopPx * 2) {
                         secondCancelled = true
                         return@withTimeout
                     }
-                    if (!change.pressed) {
-                        secondDetected = true
-                        return@withTimeout
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == secondDown.id } ?: continue
+                        if ((change.position - secondStart).getDistance() > slopPx) {
+                            secondCancelled = true
+                            return@withTimeout
+                        }
+                        if (!change.pressed) {
+                            secondDetected = true
+                            return@withTimeout
+                        }
                     }
                 }
+            } catch (_: PointerEventTimeoutCancellationException) {
+                Unit
             }
-        } catch (_: PointerEventTimeoutCancellationException) {
-            Unit
+            if (secondDetected) {
+                currentOnDoubleTap()
+            } else if (!secondCancelled) {
+                currentOnTap()
+            }
         }
-        if (!secondDetected && !secondCancelled) onTap()
     }
 }

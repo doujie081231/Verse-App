@@ -302,11 +302,24 @@ private fun CardSlot(
                 }
             }
         } else {
-            // 纯内容卡片：不绘制表面，仅保留选中态高亮描边
+            // 纯内容卡片：不绘制表面（无底色），选中态只画选中框与缩放手柄
+            val resizable = card.type.limits.minWidth != card.type.limits.maxWidth ||
+                card.type.limits.minHeight != card.type.limits.maxHeight
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (state.isSessionCard(card.id)) Modifier.graphicsLayer { alpha = GhostAlpha } else Modifier)
+                    .then(
+                        if (adjusting) {
+                            Modifier.selectionFrame(
+                                color = MaterialTheme.colorScheme.primary,
+                                cornerRadius = 12.dp,
+                                showHandles = resizable
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides contentDirection) {
                     card.type.content(state.cardStateOf(card), card.id)
@@ -539,6 +552,71 @@ private class SelectionHandlesNode(
         drawPill(center = Offset(size.width / 2, size.height), wide = true)
     }
 }
+
+/**
+ * 纯内容卡片调整态的选中框：沿卡片边界绘制圆角描边，
+ * 可缩放卡片同时在四边中央叠加手柄；不改变内容本身与背景。
+ */
+@SuppressLint("ModifierNodeInspectableProperties")
+private data class SelectionFrameElement(
+    val color: Color,
+    val cornerRadius: Dp,
+    val showHandles: Boolean,
+    val handleLength: Dp = 16.dp,
+    val handleThickness: Dp = 5.dp
+) : ModifierNodeElement<SelectionFrameNode>() {
+    override fun create() = SelectionFrameNode(color, cornerRadius, showHandles, handleLength, handleThickness)
+
+    override fun update(node: SelectionFrameNode) {
+        node.color = color
+        node.cornerRadius = cornerRadius
+        node.showHandles = showHandles
+        node.handleLength = handleLength
+        node.handleThickness = handleThickness
+    }
+}
+
+private class SelectionFrameNode(
+    var color: Color,
+    var cornerRadius: Dp,
+    var showHandles: Boolean,
+    var handleLength: Dp,
+    var handleThickness: Dp
+) : DrawModifierNode, Modifier.Node() {
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        val stroke = 2.dp.toPx()
+        val inset = stroke / 2f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(inset, inset),
+            size = Size(size.width - stroke, size.height - stroke),
+            cornerRadius = CornerRadius(cornerRadius.toPx()),
+            style = Stroke(width = stroke)
+        )
+        if (!showHandles) return
+        fun drawPill(center: Offset, wide: Boolean) {
+            val pillWidth = if (wide) handleLength.toPx() else handleThickness.toPx()
+            val pillHeight = if (wide) handleThickness.toPx() else handleLength.toPx()
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(center.x - pillWidth / 2, center.y - pillHeight / 2),
+                size = Size(pillWidth, pillHeight),
+                cornerRadius = CornerRadius(handleThickness.toPx() / 2)
+            )
+        }
+        drawPill(center = Offset(0f, size.height / 2), wide = false)
+        drawPill(center = Offset(size.width, size.height / 2), wide = false)
+        drawPill(center = Offset(size.width / 2, 0f), wide = true)
+        drawPill(center = Offset(size.width / 2, size.height), wide = true)
+    }
+}
+
+private fun Modifier.selectionFrame(
+    color: Color,
+    cornerRadius: Dp,
+    showHandles: Boolean
+): Modifier = then(SelectionFrameElement(color, cornerRadius, showHandles))
 
 /**
  * 调整态选中手柄，绘制在节点包围盒四边中央
