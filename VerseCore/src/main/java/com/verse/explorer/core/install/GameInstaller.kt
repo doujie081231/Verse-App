@@ -630,7 +630,31 @@ class GameInstaller(private val context: Context) {
         }
     }
 
+    /**
+     * 单个镜像源内重试 sourceRetry 次、间隔 retryBackoffMs（对齐 ZL2 Fetcher：
+     * 4xx 视为该源没有此版本立即换源，其余错误重试同一源）。
+     */
     private suspend fun downloadVersionJson(versionId: String, mirrorIndex: Int): JsonObject? {
+        val mirror = GameConfig.MOJANG_MIRRORS.getOrNull(mirrorIndex) ?: return null
+        var lastError: Exception? = null
+        for (attempt in 0 until sourceRetry) {
+            if (cancelled) return null
+            try {
+                val json = downloadVersionJsonOnce(versionId, mirrorIndex)
+                if (json != null) return json
+                // 源明确返回 4xx / 清单中无此版本：不再重试
+                return null
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                lastError = e
+                Log.w("GameInstaller", "Version JSON ${mirror.name} attempt ${attempt + 1}/$sourceRetry failed: ${e.message}")
+                if (attempt + 1 < sourceRetry) delay(retryBackoffMs)
+            }
+        }
+        throw lastError ?: IOException("下载版本信息失败: ${mirror.name}")
+    }
+
+    private suspend fun downloadVersionJsonOnce(versionId: String, mirrorIndex: Int): JsonObject? {
         val mirror = GameConfig.MOJANG_MIRRORS.getOrNull(mirrorIndex) ?: return null
         Log.d("GameInstaller", "Downloading version JSON from mirror: ${mirror.name}")
 
@@ -650,13 +674,14 @@ class GameInstaller(private val context: Context) {
 
         metaHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                Log.w("GameInstaller", "HTTP ${response.code} for: $url")
-                return null
+                val msg = "HTTP ${response.code} for: $url"
+                Log.w("GameInstaller", msg)
+                if (response.code in 400..499) return null
+                throw IOException(msg)
             }
-            val body = response.body?.string() ?: return null
+            val body = response.body?.string() ?: throw IOException("Empty response from: $url")
             if (!body.trimStart().startsWith("{")) {
-                Log.w("GameInstaller", "Non-JSON response from: $url")
-                return null
+                throw IOException("Non-JSON response from: $url")
             }
             return gson.fromJson(body, JsonObject::class.java)
         }
@@ -673,23 +698,21 @@ class GameInstaller(private val context: Context) {
 
         val manifestBody = metaHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                Log.w("GameInstaller", "Manifest HTTP ${response.code}")
-                return null
+                val msg = "Manifest HTTP ${response.code}"
+                Log.w("GameInstaller", msg)
+                if (response.code in 400..499) return null
+                throw IOException(msg)
             }
-            response.body?.string() ?: return null
+            response.body?.string() ?: throw IOException("Manifest: empty response")
         }
 
         if (!manifestBody.trimStart().startsWith("{")) {
-            Log.w("GameInstaller", "Manifest: non-JSON response")
-            return null
+            throw IOException("Manifest: non-JSON response")
         }
 
         val manifest = gson.fromJson(manifestBody, JsonObject::class.java)
         val versions = manifest.get("versions")?.asJsonArray
-        if (versions == null) {
-            Log.w("GameInstaller", "Manifest: no versions array")
-            return null
-        }
+            ?: throw IOException("Manifest: no versions array")
 
         for (element in versions) {
             val entry = element.asJsonObject
@@ -705,11 +728,13 @@ class GameInstaller(private val context: Context) {
 
                     return metaHttpClient.newCall(versionRequest).execute().use { response ->
                         if (!response.isSuccessful) {
-                            Log.w("GameInstaller", "Version JSON HTTP ${response.code}")
-                            return null
+                            val msg = "Version JSON HTTP ${response.code}"
+                            Log.w("GameInstaller", msg)
+                            if (response.code in 400..499) return null
+                            throw IOException(msg)
                         }
-                        val body = response.body?.string() ?: return null
-                        if (!body.trimStart().startsWith("{")) return null
+                        val body = response.body?.string() ?: throw IOException("Version JSON: empty response")
+                        if (!body.trimStart().startsWith("{")) throw IOException("Version JSON: non-JSON response")
                         gson.fromJson(body, JsonObject::class.java)
                     }
                 }

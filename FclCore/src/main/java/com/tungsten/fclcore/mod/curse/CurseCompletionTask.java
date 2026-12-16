@@ -39,6 +39,7 @@ import java.io.IOException;
 import java.net.URL;
 import java.util.Collection;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -79,6 +80,15 @@ public final class CurseCompletionTask extends Task<Void> {
 
     private final AtomicBoolean allNameKnown = new AtomicBoolean(true);
     private final AtomicInteger finished = new AtomicInteger(0);
+
+    /**
+     * 解析模组目标路径/分类时发生的非 404 失败数。
+     * 对齐 ZL2 ModDownloader：解析失败（resolvedFailures）必须让整合包安装失败，
+     * 绝不能静默丢文件——否则装出来的整合包缺模组，启动时 Forge 直接报
+     * 「requires xxx」进不去。404（源端已下架）才算可缺失内容，允许跳过。
+     */
+    private final AtomicInteger resolveFailures = new AtomicInteger(0);
+    private final List<String> resolveFailureNames = Collections.synchronizedList(new ArrayList<>());
 
     /**
      * Constructor.
@@ -195,9 +205,17 @@ public final class CurseCompletionTask extends Task<Void> {
                         task.setCacheRepository(dependency.getCacheRepository());
                         task.setCaching(true);
                         return Stream.<Task<?>>of(task.withCounter("fcl.modpack.download"));
-                    } catch (IOException e) {
-                        Logging.LOG.log(Level.WARNING, "Could not query api.curseforge.com for mod: " + f.getProjectID() + ", " + f.getFileID(), e);
-                        return Stream.empty(); // Ignore this file.
+                    } catch (FileNotFoundException e) {
+                        // 源端已下架/删除的条目：与 ZL2 的 missingMods 一致，允许缺失跳过
+                        Logging.LOG.log(Level.WARNING, "Deleted modpack entry skipped: " + f.getProjectID() + ", " + f.getFileID(), e);
+                        return Stream.empty();
+                    } catch (IOException | RuntimeException e) {
+                        // 网络/接口失败绝不能静默丢文件：记录下来，postExecute 让安装失败
+                        Logging.LOG.log(Level.WARNING, "Could not resolve modpack file: " + f.getProjectID() + ", " + f.getFileID(), e);
+                        resolveFailures.incrementAndGet();
+                        if (resolveFailureNames.size() < 5)
+                            resolveFailureNames.add(f.getFileName() != null ? f.getFileName() : (f.getProjectID() + "/" + f.getFileID()));
+                        return Stream.empty();
                     } finally {
                         updateProgress(finished.incrementAndGet(), newManifest.getFiles().size());
                     }
@@ -234,11 +252,17 @@ public final class CurseCompletionTask extends Task<Void> {
                 return existingFileValid(res, check) ? null : res;
             }
             default: {
+                File target = modManager.getSimpleModPath(fileName).toFile();
+                if (target.exists()) {
+                    // 已存在文件按 SHA-1 校验，匹配才复用（对齐 ZL2 本地复用校验，
+                    // 避免中断留下的坏文件被当成已安装而跳过下载）
+                    return existingFileValid(target, check) ? null : target;
+                }
                 if (modManager.hasSimpleMod(fileName)) {
+                    // 同名模组处于停用状态（.disabled）视为已安装
                     return null;
                 }
-                File target = modManager.getSimpleModPath(fileName).toFile();
-                return existingFileValid(target, check) ? null : target;
+                return target;
             }
         }
     }
@@ -288,6 +312,12 @@ public final class CurseCompletionTask extends Task<Void> {
         // But continue other downloads.
         if (!allNameKnown.get())
             throw new ModpackCompletionException();
+        if (resolveFailures.get() > 0) {
+            // 对齐 ZL2：解析失败（非 404）必须让整合包安装失败，而不是静默缺模组装完
+            throw new ModpackCompletionException(
+                    "整合包部分模组信息解析失败（" + resolveFailures.get() + " 个）"
+                            + (resolveFailureNames.isEmpty() ? "" : "：" + String.join("、", resolveFailureNames)));
+        }
         if (!isDependenciesSucceeded()) {
             // 失败信息带上文件名：空消息会让用户只看到 "ModpackCompletionException: null"
             List<String> failed = new ArrayList<>();

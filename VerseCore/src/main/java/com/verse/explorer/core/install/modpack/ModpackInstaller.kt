@@ -164,11 +164,15 @@ private const val TAG = "ModpackInstaller"
 
             val repo = ModpackInstallGameRepository(gameDir)
             repo.refreshVersions()
+            // 本次安装开始前版本目录是否已存在：不存在说明是新建版本，
+            // 失败/取消时整目录清理（对齐 ZL2 临时目录安装：未完成的版本不会出现在列表里）；
+            // 已存在（更新/重装）则保留原目录，避免误删用户存档。
+            val versionExistedBefore = File(GameConfig.getVersionsDir(gameDir), runName).exists()
             try {
                 installWithExecutor(repo, modpack, zipFile, runName, onEvent)
             } catch (e: Throwable) {
                 Log.e(TAG, "installWithExecutor failed: ${e.javaClass.name}: ${e.message}", e)
-                if (e !is ModpackInstallCancelledException) cleanupFailedVersion(repo, runName)
+                cleanupFailedVersion(repo, runName, versionExistedBefore)
                 throw e
             }
 
@@ -188,7 +192,7 @@ private const val TAG = "ModpackInstaller"
             heapSnapshot("after-refresh")
 
             if (!repo.hasVersion(runName)) {
-                cleanupFailedVersion(repo, runName)
+                cleanupFailedVersion(repo, runName, versionExistedBefore)
                 throw IOException("整合包安装结束但未生成版本 $runName")
             }
             // 提取整合包作者图标（优先下载阶段取得的项目图标，其次 zip 根目录）到版本目录，
@@ -402,17 +406,25 @@ private const val TAG = "ModpackInstaller"
 
     /**
      * 失败/取消后清理本次安装产生的半成品版本目录：
-     * 仅当 versions/<name>/modpack.json 不存在（说明安装未完成，非用户已装版本）时删除，
-     * 避免中断残留的重名目录让下次重试直接报"版本已存在"。
+     * - 本次安装新建的版本目录（existedBefore=false）：无论是否已写入 modpack.json 都整目录删除，
+     *   否则未完成的整合包会留在版本列表里，用户启动后被加载器判定「模组不完整」进不去；
+     * - 已存在同名版本（更新/重装）：仅当它不是整合包（modpack.json 不存在）时才清理，
+     *   避免误删用户原有存档与模组。
      */
-    private fun cleanupFailedVersion(repo: DefaultGameRepository, name: String) {
+    private fun cleanupFailedVersion(repo: DefaultGameRepository, name: String, existedBefore: Boolean) {
         try {
+            val root = repo.getVersionRoot(name)
+            if (!existedBefore) {
+                if (root.isDirectory && root.deleteRecursively()) {
+                    Log.i(TAG, "已清理中断安装的版本目录: $name")
+                }
+                return
+            }
             if (repo.hasVersion(name) && !repo.isModpack(name)) {
                 repo.removeVersionFromDisk(name)
                 Log.i(TAG, "已清理中断安装的半成品版本: $name")
             } else if (!repo.hasVersion(name)) {
                 // 版本未被仓库识别但目录可能已落盘（无版本 json 的半成品目录）
-                val root = repo.getVersionRoot(name)
                 val modpackJson = repo.getModpackConfiguration(name)
                 if (root.isDirectory && !modpackJson.exists()) {
                     root.deleteRecursively()

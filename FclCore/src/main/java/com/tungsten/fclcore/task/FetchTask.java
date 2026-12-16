@@ -43,7 +43,7 @@ import java.util.logging.Level;
 import java.util.stream.Collectors;
 
 public abstract class FetchTask<T> extends Task<T> {
-    /** 同一地址两次重试之间的基础退避（毫秒），第 n 次重试等待 n 倍 */
+    /** 同一地址两次重试之间的退避（毫秒），对齐 ZL2 Fetcher.RETRY_BACKOFF_MILLIS 固定 200ms */
     protected static final long RETRY_BACKOFF_MILLIS = 200L;
     protected final List<URL> urls;
     protected final int retry;
@@ -77,22 +77,6 @@ public abstract class FetchTask<T> extends Task<T> {
     protected abstract EnumCheckETag shouldCheckETag();
 
     protected abstract Context getContext(URLConnection conn, boolean checkETag) throws IOException;
-
-    /**
-     * 多连接分段下载：可并行下载的段数，<=1 表示维持单连接。
-     * 由子类按「文件大小 + 服务端是否支持 Range」决定（参考 PCL 的多线程下载）。
-     */
-    protected int getSegmentCount(URLConnection conn, long contentLength) {
-        return 1;
-    }
-
-    /**
-     * 多连接分段下载实现。返回 true 表示已完成并落盘；
-     * 返回 false 表示不支持/失败，调用方会回退单连接（临时文件由实现方清理）。
-     */
-    protected boolean downloadInSegments(URLConnection conn, long contentLength, int segments, boolean checkETag) throws IOException {
-        return false;
-    }
 
     @Override
     public void execute() throws Exception {
@@ -149,14 +133,9 @@ public abstract class FetchTask<T> extends Task<T> {
                     }
 
                     long contentLength = conn.getContentLength();
-                    // 支持 Range 时走多连接分段下载（单连接在小带宽链路上跑不满），
-                    // 失败/服务端忽略 Range 则回退到下面的单连接流程
-                    if (contentLength > 0) {
-                        int segments = getSegmentCount(conn, contentLength);
-                        if (segments > 1 && downloadInSegments(conn, contentLength, segments, checkETag)) {
-                            return;
-                        }
-                    }
+                    // 单连接下载（与 ZL2 Fetcher 一致）：文件级并发由 64 路下载池提供，
+                    // 不在此处做自研的分段/全局分段池——那会让大文件在共享小线程池上排队，
+                    // 表现为整合包模组阶段最后几十个文件长时间不动。
                     try (Context context = getContext(conn, checkETag); InputStream stream = conn.getInputStream()) {
                         int lastDownloaded = 0, downloaded = 0;
                         byte[] buffer = new byte[IOUtils.DEFAULT_BUFFER_SIZE];
@@ -200,12 +179,12 @@ public abstract class FetchTask<T> extends Task<T> {
                     failedURL = url;
                     exception = ex;
                     Logging.LOG.log(Level.WARNING, "Failed to download " + url + ", repeat times: " + (++repeat) + ((redirects == null || redirects.isEmpty()) ? "" : ", redirects: " + redirects), ex);
-                    // 重试之间退避（对齐 ZL2 Fetcher.RETRY_BACKOFF_MILLIS = 200ms）：
+                    // 重试之间固定退避 200ms（对齐 ZL2 Fetcher.downloadCandidate）：
                     // 原来 3 次重试是背靠背发起的，移动网络抖一下的三秒内就全部打空，
                     // 于是本该由下一次尝试吸收的瞬时故障直接变成安装失败。
                     if (retryTime + 1 < retry && !isCancelled()) {
                         try {
-                            Thread.sleep(RETRY_BACKOFF_MILLIS * (retryTime + 1L));
+                            Thread.sleep(RETRY_BACKOFF_MILLIS);
                         } catch (InterruptedException e) {
                             Thread.currentThread().interrupt();
                             break;
