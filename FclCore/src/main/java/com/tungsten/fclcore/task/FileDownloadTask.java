@@ -191,39 +191,74 @@ public class FileDownloadTask extends FetchTask<Void> {
     }
 
     @Override
-    protected Context getContext(URLConnection conn, boolean checkETag) throws IOException {
-        Path temp = Files.createTempFile(null, null);
-        RandomAccessFile rFile = new RandomAccessFile(temp.toFile(), "rw");
-        MessageDigest digest = integrityCheck == null ? null : integrityCheck.createDigest();
+    protected boolean supportsResume() {
+        return true;
+    }
 
-        return new Context() {
+    @Override
+    protected Sink openSink(URLConnection conn, boolean checkETag) throws IOException {
+        final Path temp = Files.createTempFile(null, null);
+        final RandomAccessFile rFile = new RandomAccessFile(temp.toFile(), "rw");
+        final boolean[] broken = {false};
+
+        return new Sink() {
+            private boolean finished;
+            private boolean discarded;
+
             @Override
             public void write(byte[] buffer, int offset, int len) throws IOException {
-                if (digest != null) {
-                    digest.update(buffer, offset, len);
+                try {
+                    rFile.write(buffer, offset, len);
+                } catch (IOException e) {
+                    broken[0] = true;
+                    throw e;
                 }
-
-                rFile.write(buffer, offset, len);
             }
 
             @Override
-            public void close() throws IOException {
+            public void finish() throws IOException {
+                if (finished) return;
                 try {
                     rFile.close();
                 } catch (IOException e) {
-                    Logging.LOG.log(Level.WARNING, "Failed to close file: " + rFile, e);
+                    Logging.LOG.log(Level.WARNING, "Failed to close file: " + temp, e);
                 }
-
-                if (!isSuccess()) {
+                try {
+                    // 续传是追加写，摘要无法增量累计，由 finishDownload 落盘后回读计算
+                    finishDownload(temp, conn, checkETag, null);
+                    finished = true;
+                } catch (IOException e) {
+                    // 提交失败（完整性校验不过等）：删除临时文件，调用方从头重下
                     try {
-                        Files.delete(temp);
-                    } catch (IOException e) {
-                        Logging.LOG.log(Level.WARNING, "Failed to delete file: " + rFile, e);
+                        Files.deleteIfExists(temp);
+                    } catch (IOException ex) {
+                        Logging.LOG.log(Level.WARNING, "Failed to delete temp file: " + temp, ex);
                     }
-                    return;
+                    throw e;
                 }
+            }
 
-                finishDownload(temp, conn, checkETag, digest);
+            @Override
+            public void discard() {
+                if (discarded) return;
+                discarded = true;
+                try {
+                    rFile.close();
+                } catch (IOException e) {
+                    Logging.LOG.log(Level.WARNING, "Failed to close file: " + temp, e);
+                }
+                if (!finished) {
+                    try {
+                        Files.deleteIfExists(temp);
+                    } catch (IOException e) {
+                        Logging.LOG.log(Level.WARNING, "Failed to delete temp file: " + temp, e);
+                    }
+                }
+            }
+
+            @Override
+            public boolean isBroken() {
+                return broken[0];
             }
         };
     }
