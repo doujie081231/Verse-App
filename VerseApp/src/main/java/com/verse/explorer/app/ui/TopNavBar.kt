@@ -64,6 +64,10 @@ internal fun TopNavBar(
         if (pendingCollapse) {
             pendingCollapse = false
             collapsed = true
+        } else {
+            // 非导航栏触发的切页（如主页头像进入账户）展开导航条，
+            // 否则收起态只剩当前页签，用户找不到回主页的入口
+            collapsed = false
         }
     }
     // active 为空（当前在版本设置这类子页面）时保持展开，否则会剩一条空白导航

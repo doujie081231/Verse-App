@@ -474,6 +474,13 @@ fun MainScreen(
 internal fun navigateToTab(navController: NavHostController, route: String) {
     val current = navController.currentBackStackEntry?.destination?.route
     if (current == route) return
+    // 主页是起始页，始终位于栈底：直接弹回并暂存上层页状态。
+    // 从内容页（如主页头像进入账户）叠在主页之上时，显式弹回可确保一定回到主页。
+    if (route == Screen.Home.route &&
+        navController.popBackStack(Screen.Home.route, inclusive = false, saveState = true)
+    ) {
+        return
+    }
     navController.navigate(route) {
         popUpTo(navController.graph.findStartDestination().id) {
             saveState = true

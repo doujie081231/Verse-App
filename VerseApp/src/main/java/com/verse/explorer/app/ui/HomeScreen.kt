@@ -197,7 +197,7 @@ fun HomeScreen(
             currentVersionId = selectedVersionId,
             launching = launchState.isLaunching,
             accountModelShown = accountModelShown,
-            onGoAccounts = { navController.navigate(Screen.Accounts.route) },
+            onGoAccounts = { navigateToTab(navController, Screen.Accounts.route) },
             onOpenVersions = { navController.navigate("installed_versions") },
             onLaunch = { launchSafely(selectedVersionId) },
             onToggleAccountModel = {
