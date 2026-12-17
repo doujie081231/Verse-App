@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder
 import com.verse.explorer.core.domain.model.version.FabricLoaderMeta
 import com.verse.explorer.core.domain.model.version.ForgeRaw
 import com.verse.explorer.core.domain.model.version.LoaderVersion
+import com.verse.explorer.core.domain.model.version.LoaderVersionOrder
 import com.verse.explorer.core.domain.model.version.NeoForgeEntry
 import com.verse.explorer.core.domain.model.version.OptiFineEntry
 import okhttp3.OkHttpClient
@@ -58,7 +59,13 @@ object LoaderRepository {
                         val body = resp.body?.string()
                         if (body != null) {
                             val list = gson.fromJson(body, Array<ForgeRaw>::class.java)
-                            if (list.isNotEmpty()) return list.map { LoaderVersion(it.version, if (it.type == "latest") "release" else "beta") }
+                            if (list.isNotEmpty()) {
+                                // 对齐 ZL2 ForgeVersions：按 build 号从新到旧；BMCLAPI 原顺序是旧的在前，
+                                // 直接取首个当默认会装成 2023 年的 47.0.1，新模组全部报 Forge 版本过低
+                                return LoaderVersionOrder.sortDescending(
+                                    list.map { LoaderVersion(it.version, if (it.type == "latest") "release" else "beta") }
+                                )
+                            }
                         }
                     }
                 }
@@ -81,7 +88,9 @@ object LoaderRepository {
                         val body = resp.body?.string()
                         if (body != null) {
                             val list = gson.fromJson(body, Array<NeoForgeEntry>::class.java)
-                            if (list.isNotEmpty()) return list.map { LoaderVersion(it.version, "release") }
+                            if (list.isNotEmpty()) {
+                                return LoaderVersionOrder.sortDescending(list.map { LoaderVersion(it.version, "release") })
+                            }
                         }
                     }
                 }

@@ -39,8 +39,16 @@ object CrashSuggest {
                     "你正在使用 JDK 而不是 JRE，这可能导致游戏崩溃。\n请下载安装 Java 运行时环境（JRE）而不是 Java 开发工具包（JDK）。"
                 CrashReason.UsingOpenJ9 ->
                     "你正在使用 OpenJ9 Java，这可能导致游戏崩溃。\n请下载安装 Java 8 或 Java 11 的 HotSpot VM 版本。"
-                CrashReason.JavaTooOld ->
-                    "Java 版本过旧，请更新 Java。\n请下载安装最新版本的 Java 8 或 Java 11。"
+                CrashReason.JavaTooOld -> {
+                    if (additional.isNotEmpty()) {
+                        "日志显示有类文件由更新版本的 Java 编译：${additional.joinToString("、")}，当前启动的 Java 无法加载。\n" +
+                            "这类文件通常来自为更高 MC 版本 / 更高 Java 编译的 Mod，被装进了当前实例。\n" +
+                            "请删除或换成适配当前游戏版本的 Mod；仅调整 Java 版本无法解决 Mod 与游戏版本不匹配的问题。"
+                    } else {
+                        "Java 版本过旧，无法加载部分 Mod 或库。\n" +
+                            "请把启动 Java 切到该游戏版本要求的版本（1.17–1.20.4 用 Java 17，1.20.5 及以上按版本要求用 Java 21 或更高）。"
+                    }
+                }
                 CrashReason.ModDuplicateModFiles ->
                     "发现重复的 Mod 文件，请删除重复的 Mod。\n请检查 Mod 文件夹，确保每个 Mod 只有一个文件。"
                 CrashReason.ModRequiresJava11 ->
@@ -48,7 +56,8 @@ object CrashSuggest {
                 CrashReason.ModMissingDependency -> {
                     if (additional.isNotEmpty()) {
                         val list = additional.joinToString("\n") { " - $it" }
-                        "发现缺少前置或版本不兼容的 Mod，请安装或更新以下前置 Mod：\n${list}\n\n请安装缺少的前置 Mod 或更新到兼容的版本。"
+                        "发现缺少前置、加载器版本过低或版本不兼容的 Mod，日志显示：\n${list}\n\n" +
+                            "请安装缺少的前置 Mod，或把 Mod / 加载器更新到与当前游戏版本、加载器版本兼容的版本。"
                     } else {
                         "发现缺少前置或版本不兼容的 Mod，请检查日志文件中的详细信息。\n请安装缺少的前置 Mod 或更新到兼容的版本。"
                     }

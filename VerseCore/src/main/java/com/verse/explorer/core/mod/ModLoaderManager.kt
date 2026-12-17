@@ -2,6 +2,7 @@ package com.verse.explorer.core.mod
 
 import com.google.gson.JsonParser
 import com.verse.explorer.core.config.GameConfig
+import com.verse.explorer.core.domain.model.version.LoaderVersionOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -133,7 +134,8 @@ class ModLoaderManager {
                     stable = true
                 ))
             }
-            result
+            // 对齐 ZL2 ForgeVersions：新版本在前，默认选最新（BMCLAPI 原顺序是旧的在前）
+            result.sortedWith { a, b -> LoaderVersionOrder.compare(b.version, a.version) }
         } catch (e: Exception) {
             emptyList()
         }
@@ -178,7 +180,12 @@ class ModLoaderManager {
                         stable = true
                     ))
                 }
-                if (result.isNotEmpty()) return@withContext result.takeLast(20)
+                // 新版本在前再取前 20（旧实现 takeLast(20) 保留的是原顺序里最后 20 个，顺序仍可能是旧→新）
+                if (result.isNotEmpty()) {
+                    return@withContext result
+                        .sortedWith { a, b -> LoaderVersionOrder.compare(b.version, a.version) }
+                        .take(20)
+                }
             } catch (_: Exception) {}
         }
         emptyList()

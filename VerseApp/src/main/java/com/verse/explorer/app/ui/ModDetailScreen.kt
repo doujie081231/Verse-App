@@ -74,6 +74,8 @@ import com.verse.explorer.core.resource.ModJarInspector
 import com.verse.explorer.core.resource.ResourceDetail
 import com.verse.explorer.core.resource.ResourceRepository
 import com.verse.explorer.core.resource.McVersionGroups
+import com.verse.explorer.core.resource.ResourceCompatibility
+import com.verse.explorer.core.resource.ResourceTarget
 import com.verse.explorer.core.resource.ResourceVersion
 import com.verse.explorer.core.resource.VersionRecommender
 import com.verse.explorer.core.util.FileUtils
@@ -98,7 +100,9 @@ private data class DepPlanItem(
     val version: ResourceVersion,
     val title: String,
     val iconUrl: String?,
-    val filename: String
+    val filename: String,
+    /** 要安装到的目标版本 id（按 MC 版本 + 加载器分组解析，对齐 ZL2 按目标版本挑选依赖） */
+    val targetIds: List<String>
 )
 
 /** 下载完成卡片条目：本次装进去的资源（图标 + 名称 + 说明） */
@@ -199,12 +203,30 @@ fun ModDetailScreen(
     // 下载完成卡片：列出本次装进去的模组（图标 + 名称 + 文件名），替代原来的 Toast
     var resultCards by remember { mutableStateOf<List<InstallCard>>(emptyList()) }
     var installedVersions by remember { mutableStateOf<List<MinecraftVersion>>(emptyList()) }
+    // 每个本地实例的「真实 MC 版本 + 加载器」（ModFilterResolver 读版本 json 解析），
+    // 用于版本推荐、安装目标过滤与依赖挑选——对齐 ZL2 的 isVersionAdapt / isCompatibleWith
+    var targetProfiles by remember { mutableStateOf<Map<String, ResourceTarget>>(emptyMap()) }
+    // 选中的版本与任何已装实例都不兼容时的提示（不进入安装对话框）
+    var blockedInstallMessage by remember { mutableStateOf<String?>(null) }
+
+    fun profileOf(versionId: String): ResourceTarget {
+        targetProfiles[versionId]?.let { return it }
+        val filter = com.verse.explorer.app.game.ModFilterResolver.forVersion(context, versionId)
+        return ResourceTarget(versionId, filter.mcVersion, filter.loaders.toSet())
+    }
 
     // 版本推荐要用本地版本判断「适配当前版本」，进页面就加载，不等用户点安装
     LaunchedEffect(Unit) {
         if (installedVersions.isEmpty()) {
-            installedVersions = withContext(Dispatchers.IO) {
+            val loaded = withContext(Dispatchers.IO) {
                 VersionManager(GameConfig.getGameDir(context)).getLocalVersions()
+            }
+            installedVersions = loaded
+            targetProfiles = withContext(Dispatchers.IO) {
+                loaded.associate { v ->
+                    val f = com.verse.explorer.app.game.ModFilterResolver.forVersion(context, v.id)
+                    v.id to ResourceTarget(v.id, f.mcVersion, f.loaders.toSet())
+                }
             }
         }
     }
@@ -569,18 +591,30 @@ fun ModDetailScreen(
         return out
     }
 
-    /** 兼容挑选：与宿主版本 gameVersions 有交集才算兼容，loaders 能精确匹配的候选优先 */
-    fun pickCompatible(list: List<ResourceVersion>): ResourceVersion? {
-        if (list.isEmpty()) return null
-        val root = selectedVersion
-        val rootGV = root?.gameVersions.orEmpty()
-        if (rootGV.isEmpty()) return list.firstOrNull()
-        val intersected = list.filter { v -> v.gameVersions.any { it in rootGV } }
-        if (intersected.isEmpty()) return list.firstOrNull()
-        val rootLoaders = root?.loaders.orEmpty()
-        if (rootLoaders.isEmpty()) return intersected.firstOrNull()
-        return intersected.firstOrNull { v -> v.loaders.any { it in rootLoaders } } ?: intersected.firstOrNull()
+    /**
+     * 依赖版本挑选：按目标实例的 MC 版本 + 加载器筛选最新版本（对齐 ZL2 `resolve` 的 `isCompatibleWith`）。
+     * 没有适配版本返回 null（由 DependencyGraph 记解析失败），不再回退到任意版本——
+     * 旧实现 `intersected.isEmpty() → list.firstOrNull()` 会把 1.16.5 / 1.12.2 的老版本前置装进 1.20.1。
+     */
+    fun pickCompatibleFor(
+        list: List<ResourceVersion>,
+        target: ResourceTarget,
+        modOnly: Boolean = true
+    ): ResourceVersion? = ResourceCompatibility.pickLatestCompatible(list, target, modOnly)
+
+    /** 资源版本自身声明的适用环境，用于不兼容提示 */
+    fun resourceEnvLabel(ver: ResourceVersion): String {
+        val gv = ver.gameVersions.filter { it.isNotBlank() && it != McVersionGroups.UNKNOWN }
+        val ld = ver.loaders.filter { it.isNotBlank() }
+        return listOf(gv.joinToString("/").ifBlank { "未标注游戏版本" }, ld.joinToString("/"))
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
     }
+
+    fun targetEnvLabel(t: ResourceTarget): String = listOf(
+        t.mcVersion?.takeIf { it.isNotBlank() } ?: "未知 MC 版本",
+        t.loaders.joinToString("/").ifBlank { "无加载器" }
+    ).joinToString(" · ")
 
     /**
      * 解析安装对话框里的依赖清单。
@@ -696,9 +730,17 @@ fun ModDetailScreen(
             return
         }
         scope.launch {
-            installedVersions = withContext(Dispatchers.IO) {
+            val loaded = withContext(Dispatchers.IO) {
                 VersionManager(GameConfig.getGameDir(context)).getLocalVersions()
             }
+            installedVersions = loaded
+            val profiles = withContext(Dispatchers.IO) {
+                loaded.associate { v ->
+                    val f = com.verse.explorer.app.game.ModFilterResolver.forVersion(context, v.id)
+                    v.id to ResourceTarget(v.id, f.mcVersion, f.loaders.toSet())
+                }
+            }
+            targetProfiles = profiles
             // Java 版一个都没装时，材质包/光影仍能装进 Rust 版，
             // 不该弹「先去装个游戏版本」的提示拦下来
             if (installedVersions.isEmpty() &&
@@ -713,8 +755,26 @@ fun ModDetailScreen(
             val probeId = SettingsRepository.getCustomSetting("last_version")
                 ?: installedVersions.firstOrNull()?.id
             if (probeId != null) alignSelectedVersionToLoader(probeId)
+
+            // 目标实例必须与所选资源文件兼容（MC 版本 + 加载器），对齐 ZL2 isVersionAdapt：
+            // 不兼容的实例不进入可选目标，避免 26.4 / 1.21.1 / Fabric 的模组装进 1.20.1-Forge
+            val ver = selectedVersion
+            val checkLoader = projectType == "mod"
+            val compatibleTargets = if (ver == null) emptyList() else installedVersions.filter { tv ->
+                val profile = profiles[tv.id] ?: profileOf(tv.id)
+                ResourceCompatibility.isCompatible(ver, profile, checkLoader)
+            }
+            if (ver != null && compatibleTargets.isEmpty() &&
+                !HorizonInstall.supportsRustTarget(context, projectType)
+            ) {
+                blockedInstallMessage =
+                    "选中的版本「${ver.versionNumber.ifBlank { ver.name }}」适用环境：${resourceEnvLabel(ver)}。\n" +
+                        "已安装的游戏版本里没有匹配的实例（需要相同的 MC 版本与加载器）。\n" +
+                        "请先在版本列表选择适配当前实例的版本，或先安装对应的游戏版本。"
+                return@launch
+            }
             val targets = listOfNotNull(
-                installedVersions.firstOrNull { it.id == probeId } ?: installedVersions.firstOrNull()
+                compatibleTargets.firstOrNull { it.id == probeId } ?: compatibleTargets.firstOrNull()
             )
             installDependencyItems = withContext(Dispatchers.IO) { loadInstallDependencies(targets) }
             showInstallDialog = true
@@ -724,7 +784,6 @@ fun ModDetailScreen(
     /** 把前置任务逐项提交到下载中心，全部结束后回调（已装成的条目 + 失败数） */
     fun submitDepDownloads(
         planned: List<DepPlanItem>,
-        versionIds: List<String>,
         onAllDone: (installed: List<DepPlanItem>, failed: Int) -> Unit
     ) {
         val queued = AtomicInteger(0)
@@ -749,7 +808,7 @@ fun ModDetailScreen(
                 },
                 task = { onProgress, isCancelled ->
                     repository.downloadVersionForVersions(
-                        "mod", item.version, versionIds, isCancelled, onProgress,
+                        "mod", item.version, item.targetIds, isCancelled, onProgress,
                         skipIfModIdInstalled = true
                     ).isSuccess
                 }
@@ -761,61 +820,95 @@ fun ModDetailScreen(
     /**
      * 安装用户在对话框里勾选的依赖：
      * 递归展开前置的前置，去重后逐项提交到下载中心，各自独立进度。
-     * 解析不到适配版本的依赖只汇总提示，不阻断其他依赖的安装。
+     *
+     * 依赖版本按「目标实例的 MC 版本 + 加载器」分组挑选，对齐 ZL2 `resolve`：
+     * 对每个目标调 `isCompatibleWith` 取各自最新的适配版本；
+     * 找不到适配版本记为解析失败，绝不拿不兼容的版本凑数。
      */
     fun submitSelectedDeps(
         selected: List<InstallDependencyItem>,
         targetVersions: List<MinecraftVersion>
     ) {
         if (selected.isEmpty() || targetVersions.isEmpty()) return
-        val versionIds = targetVersions.map { it.id }
+        val checkLoader = projectType == "mod"
+        val profiles = targetVersions.associate { tv -> tv.id to profileOf(tv.id) }
         val versionsDir = GameConfig.getVersionsDir(GameConfig.getGameDir(context))
         scope.launch {
             // 解析依赖图要发网络请求，放到 IO；提交下载任务回到主线程
             val prepared = withContext(Dispatchers.IO) {
-                val installedIds = installedModIdsOf(targetVersions)
-                val plan = DependencyGraph.expand(
-                    roots = selected.map {
-                        DependencyEdge(it.projectId, it.versionId, it.source, it.type)
-                    },
-                    lookup = { pid, src -> repository.getVersions(pid, src) },
-                    pick = { pickCompatible(it) },
-                    // 递归出来的子依赖没有详情可查，用归一化后的项目 id 直接比对 ModID
-                    isInstalled = { pid -> ModJarInspector.normalize(pid) in installedIds }
-                )
-                val planned = plan.items
-                    .filterNot { pd ->
-                        isFileInstalledInTargets(versionsDir, targetVersions, "mods", pd.fileName, pd.sha1)
-                    }
-                    .map { pd ->
+                // 同 MC 版本 + 同加载器的实例共用一个解析组，避免逐个实例重复请求版本列表
+                val groups = targetVersions.groupBy { tv ->
+                    profiles.getValue(tv.id).let { ResourceTarget("", it.mcVersion, ResourceCompatibility.normalizeLoaders(it.loaders)) }
+                }
+                val plannedByKey = LinkedHashMap<String, DepPlanItem>()
+                var resolveFailed = 0
+                var resolvedCount = 0
+
+                groups.forEach { (targetKey, groupTargets) ->
+                    // 整组实例都已装该项目时才跳过其依赖展开；只装了一部分时仍然展开，
+                    // 下载阶段由 skipIfModIdInstalled 对已装的实例跳过复制
+                    val installedSets = groupTargets.map { installedModIdsOf(listOf(it)) }
+                    val allInstalledIds = installedSets.reduceOrNull { a, b -> a intersect b } ?: emptySet()
+                    val plan = DependencyGraph.expand(
+                        roots = selected.map {
+                            DependencyEdge(it.projectId, it.versionId, it.source, it.type)
+                        },
+                        lookup = { pid, src -> repository.getVersions(pid, src) },
+                        pick = { list ->
+                            pickCompatibleFor(list, targetKey, modOnly = checkLoader)
+                        },
+                        // 递归出来的子依赖没有详情可查，用归一化后的项目 id 直接比对 ModID
+                        isInstalled = { pid -> ModJarInspector.normalize(pid) in allInstalledIds }
+                    )
+                    resolveFailed += plan.failures.size
+                    resolvedCount += plan.items.size
+
+                    plan.items.forEach { pd ->
+                        // 只装到还没装这个文件的实例上
+                        val remainingIds = groupTargets
+                            .filterNot { tv ->
+                                isFileInstalledInTargets(versionsDir, listOf(tv), "mods", pd.fileName, pd.sha1)
+                            }
+                            .map { it.id }
+                        if (remainingIds.isEmpty()) return@forEach
+
                         val info = depDetails[pd.projectId]
                             ?: runCatching { repository.getDetail(pd.projectId, pd.source) }.getOrNull()
-                        DepPlanItem(
-                            key = "dep:$projectId:${pd.projectId}",
-                            version = pd.version,
-                            title = info?.title?.takeIf { it.isNotBlank() } ?: pd.projectId,
-                            iconUrl = info?.iconUrl,
-                            filename = pd.fileName
-                        )
+                        // 同一依赖版本装到多个解析组时合并目标列表，避免重复任务
+                        val key = "dep:$projectId:${pd.projectId}:${pd.version.id}"
+                        val prev = plannedByKey[key]
+                        plannedByKey[key] = if (prev != null) {
+                            prev.copy(targetIds = (prev.targetIds + remainingIds).distinct())
+                        } else {
+                            DepPlanItem(
+                                key = key,
+                                version = pd.version,
+                                title = info?.title?.takeIf { it.isNotBlank() } ?: pd.projectId,
+                                iconUrl = info?.iconUrl,
+                                filename = pd.fileName,
+                                targetIds = remainingIds
+                            )
+                        }
                     }
-                planned to plan
+                }
+                Triple(plannedByKey.values.toList(), resolveFailed, resolvedCount)
             }
             val planned = prepared.first.filter { DownloadCenter.findByKey(it.key) == null }
-            val plan = prepared.second
-            val resolveFailed = plan.failures.size
+            val resolveFailed = prepared.second
+            val resolvedCount = prepared.third
 
             if (planned.isEmpty()) {
                 val msg = when {
-                    resolveFailed > 0 -> "前置模组解析失败：$resolveFailed 个"
-                    plan.items.isNotEmpty() -> "前置模组均已安装，无需重复下载"
+                    resolvedCount > 0 -> "前置模组均已安装，无需重复下载"
+                    resolveFailed > 0 -> "前置模组解析失败：$resolveFailed 个（没有适配目标游戏版本的版本）"
                     else -> "没有需要安装的前置模组"
                 }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 return@launch
             }
 
             downloadText = "下载前置模组..."
-            submitDepDownloads(planned, versionIds) { installed, failed ->
+            submitDepDownloads(planned) { installed, failed ->
                 downloadText = ""
                 val failedTotal = failed + resolveFailed
                 resultCards = resultCards + installed.map {
@@ -840,6 +933,20 @@ fun ModDetailScreen(
     ) {
         val ver = selectedVersion ?: return
         if (targetVersions.isEmpty() && !alsoHorizon) return
+        // 兜底校验：所选文件必须适配每个目标实例（MC 版本 + 加载器），不匹配直接拒绝，
+        // 防止任何入口把 26.4 / 1.21.1 / 别的加载器的模组装进当前实例（对齐 ZL2 isVersionAdapt）
+        val checkLoader = projectType == "mod"
+        val badTarget = targetVersions.firstOrNull { tv ->
+            !ResourceCompatibility.isCompatible(ver, profileOf(tv.id), checkLoader)
+        }
+        if (badTarget != null) {
+            val profile = profileOf(badTarget.id)
+            blockedInstallMessage =
+                "「${ver.versionNumber.ifBlank { ver.name }}」适用环境：${resourceEnvLabel(ver)}，\n" +
+                    "与目标版本 ${badTarget.id}（${targetEnvLabel(profile)}）不兼容，已取消安装。\n" +
+                    "请在版本列表选择适配该实例的版本。"
+            return
+        }
         // 版本/整合包下载期间禁止其他下载（独占规则）
         if (!DownloadCenter.canStart(exclusive = false)) {
             Toast.makeText(context, "版本/整合包下载中，暂时无法进行其他下载", Toast.LENGTH_SHORT).show()
@@ -953,9 +1060,20 @@ fun ModDetailScreen(
         installedVersions.firstOrNull { it.id == SettingsRepository.getCustomSetting("last_version") }
             ?: installedVersions.firstOrNull()
     }
-    val adaptGameVersion = remember(currentLocalVersion) { currentLocalVersion?.let { mcVersionOf(it) } }
-    val adaptLoaders = remember(currentLocalVersion) {
-        currentLocalVersion?.loaderHint?.takeIf { it.isNotBlank() }?.let { setOf(it) } ?: emptySet()
+    // 适配判定用实例真实信息（ModFilterResolver：McVersionResolver + 版本 json 加载器），
+    // 不用 last_version 的猜测值——旧代码的 mcVersionOf / loaderHint 在整合包实例上会判错，
+    // 推荐组为空时默认停留在最新版本（26.4），一装就把别的 MC 版本的模组装进 1.20.1
+    val currentProfile = currentLocalVersion?.let { targetProfiles[it.id] }
+    val adaptGameVersion = remember(currentLocalVersion, currentProfile) {
+        currentProfile?.mcVersion?.takeIf { it.isNotBlank() }
+            ?: currentLocalVersion?.let { mcVersionOf(it) }
+    }
+    val adaptLoaders = remember(currentLocalVersion, currentProfile) {
+        if (currentProfile != null) {
+            currentProfile.loaders
+        } else {
+            currentLocalVersion?.loaderHint?.takeIf { it.isNotBlank() }?.let { setOf(it) } ?: emptySet()
+        }
     }
     // 推荐组 = 与当前游戏版本 + 加载器完全匹配的版本
     val recommendation = remember(filteredVersions, adaptGameVersion, adaptLoaders) {
@@ -1274,12 +1392,19 @@ fun ModDetailScreen(
         }
 
         if (showInstallDialog) {
+            // 只列出与所选文件兼容的实例（MC 版本 + 加载器），对齐 ZL2 isVersionAdapt：
+            // 旧实现列出所有实例，不兼容的实例也会被默认勾中，于是 26.4 的模组装进了 1.20.1
+            val ver = selectedVersion
+            val checkLoader = projectType == "mod"
+            val compatibleVersions = installedVersions.filter { tv ->
+                ver == null || ResourceCompatibility.isCompatible(ver, profileOf(tv.id), checkLoader)
+            }
             // 带加载器的版本排前面（模组通常需要加载器），原版同样可选并在列表里标注；
             // 材质包/光影与加载器无关，顺序不变
             val installableVersions = if (projectType == "mod") {
-                installedVersions.sortedByDescending { it.loaderHint != null }
+                compatibleVersions.sortedByDescending { it.loaderHint != null }
             } else {
-                installedVersions
+                compatibleVersions
             }
             // Rust 版在不在可选目标里：要求 Rust 版已安装，且这个资源类型引擎真能吃
             val rustTarget = HorizonInstall.supportsRustTarget(context, projectType)
@@ -1330,7 +1455,7 @@ fun ModDetailScreen(
                         iconBg = VerseColors.PcOrange.copy(alpha = 0.15f)
                     )
                 ) else emptyList(),
-                defaultSelectedId = installedVersions
+                defaultSelectedId = installableVersions
                     .firstOrNull { it.id == SettingsRepository.getCustomSetting("last_version") }
                     ?.id
                     ?: installableVersions.firstOrNull()?.id
@@ -1360,6 +1485,17 @@ fun ModDetailScreen(
 
         if (showNoVersionsWarning) {
             NoInstalledVersionsDialog(onDismiss = { showNoVersionsWarning = false })
+        }
+
+        blockedInstallMessage?.let { message ->
+            VerseAlertDialog(
+                title = "版本不兼容",
+                message = message,
+                confirmText = "知道了",
+                dismissText = "关闭",
+                onConfirm = { blockedInstallMessage = null },
+                onDismiss = { blockedInstallMessage = null }
+            )
         }
     }
 

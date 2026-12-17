@@ -150,7 +150,18 @@ object Crit1 {
                 || lm.contains("Unsupported major.minor version")
                 || lm.contains("Level is not supported by the active JRE or ASM version")
             ) {
-                CrashUtils.appendReason(reasons, CrashReason.JavaTooOld, null)
+                // class file 主版本号 → 要求的 Java 版本（major 69 = Java 25、66 = Java 22、65 = Java 21、61 = Java 17）
+                // 这类报错通常不是「启动器 Java 太老」，而是更高 MC 版本 / 更高 Java 编译的 Mod 被装进了当前实例
+                val majors = CrashUtils.regexSeekAllGroup(
+                    "Unsupported class file major version (\\d+)",
+                    lm,
+                    1
+                ).mapNotNull { it.trim().toIntOrNull() }.distinct()
+                val detail = majors.map { major ->
+                    if (major >= 45) "class file version $major（需要 Java ${major - 44}）"
+                    else "class file version $major"
+                }
+                CrashUtils.appendReason(reasons, CrashReason.JavaTooOld, detail.ifEmpty { null })
             }
             if (lm.contains("Invalid maximum heap size")) {
                 CrashUtils.appendReason(reasons, CrashReason.Java32Bit, null)
@@ -210,23 +221,45 @@ object Crit1 {
                 CrashUtils.appendReason(reasons, CrashReason.ModIncompatible, singleNonempty(incompatible))
             }
             if (lm.contains("Missing or unsupported mandatory dependencies:")) {
-                val depsRaw = CrashUtils.regexSeekAllGroup(
-                    "(?i)Missing or unsupported mandatory dependencies:([\\n\\r]+\\t(.*))+",
-                    lm,
-                    0
+                // 日志里的依赖列表可能是单行 tab 拼接（抓取日志按行截断后尤其常见），旧正则只认换行后的
+                // "Mod ID:" 导致一条都匹配不到。直接在全文中提取三元组，再按类型归类：
+                //  - forge：加载器版本过低（如 Forge 47.0.1 不满足模组要求的 47.1.3+）
+                //  - 其余：缺少前置 / 前置版本不满足
+                val entryPattern = Regex(
+                    "Mod ID: '([^']+)', Requested by: '([^']+)', Expected range: '([^']+)', Actual version: '([^']+)'"
                 )
-                val seen = mutableListOf<String>()
-                val deps = depsRaw
-                    .flatMap { s -> s.split('\n').map { x -> x.trim('\n', '\r', '\t', ' ') } }
-                    .filter { x -> x.isNotEmpty() }
-                    .fold(mutableListOf<String>()) { acc, x ->
-                        if (!seen.contains(x)) {
-                            seen.add(x)
-                            acc.add(x)
+                val seen = LinkedHashSet<String>()
+                val depLines = mutableListOf<String>()
+                val forgeNeeds = mutableListOf<String>()
+                var forgeActual: String? = null
+                entryPattern.findAll(lm).forEach { m ->
+                    val modId = m.groupValues[1]
+                    val requester = m.groupValues[2]
+                    val range = m.groupValues[3]
+                    val actual = m.groupValues[4]
+                    if (modId.equals("forge", ignoreCase = true) || modId.equals("minecraft", ignoreCase = true)) {
+                        if (modId.equals("forge", ignoreCase = true) && actual != "[MISSING]") forgeActual = actual
+                        val lower = Regex("""\[(\d[^,\]]*)""").find(range)?.groupValues?.get(1)?.trim()
+                        if (modId.equals("forge", ignoreCase = true) && !lower.isNullOrBlank()) forgeNeeds.add(lower)
+                    } else {
+                        val line = if (actual == "[MISSING]") {
+                            "$requester 缺少前置 $modId（要求 $range）"
+                        } else {
+                            "$requester 需要前置 $modId 版本 $range（当前 $actual）"
                         }
-                        acc
+                        if (seen.add(line)) depLines.add(line)
                     }
-                CrashUtils.appendReason(reasons, CrashReason.ModMissingDependency, deps)
+                }
+                if (forgeNeeds.isNotEmpty() && forgeActual != null) {
+                    val maxNeed = forgeNeeds.maxWithOrNull { a, b ->
+                        com.verse.explorer.core.domain.model.version.LoaderVersionOrder.compare(a, b)
+                    }
+                    depLines.add(
+                        0,
+                        "Forge 加载器版本过低：多个模组要求 ≥ $maxNeed，当前为 $forgeActual，请升级 Forge 后重试"
+                    )
+                }
+                CrashUtils.appendReason(reasons, CrashReason.ModMissingDependency, depLines)
             }
         }
 
