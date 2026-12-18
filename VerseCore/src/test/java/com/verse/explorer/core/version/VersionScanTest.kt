@@ -76,6 +76,45 @@ class VersionScanTest {
     }
 
     @Test
+    fun orphanInheritingVersion_hiddenLikeLaunchRepository() {
+        // base 被删除后，继承它的 Forge 版本目录还在：启动仓库会按 inheritsFrom 校验并忽略它
+        // （启动时报 does not exist in []），列表里也必须隐藏，否则就是「删了还在」+「启动就崩」
+        val child = File(versionsDir(), "1.20.1-Forge").apply { mkdirs() }
+        File(child, "1.20.1-Forge.json").writeText(
+            """{"id":"1.20.1-Forge","inheritsFrom":"1.20.1","type":"release"}"""
+        )
+        assertTrue(manager().getLocalVersions().isEmpty())
+    }
+
+    @Test
+    fun childWithInstalledParent_listed() {
+        makeVersionDir("1.20.1", "1.20.1.json")
+        val child = File(versionsDir(), "1.20.1-Forge").apply { mkdirs() }
+        File(child, "1.20.1-Forge.json").writeText(
+            """{"id":"1.20.1-Forge","inheritsFrom":"1.20.1","type":"release"}"""
+        )
+        val ids = manager().getLocalVersions().map { it.id }
+        assertTrue(ids.contains("1.20.1"))
+        assertTrue(ids.contains("1.20.1-Forge"))
+    }
+
+    @Test
+    fun childWithBrokenGrandparent_hidden() {
+        // 继承链中间断掉同样不可启动
+        val mid = File(versionsDir(), "fabric-1.21.1").apply { mkdirs() }
+        File(mid, "fabric-1.21.1.json").writeText(
+            """{"id":"fabric-1.21.1","inheritsFrom":"1.21.1","type":"release"}"""
+        )
+        val top = File(versionsDir(), "1.21.1-Pack").apply { mkdirs() }
+        File(top, "1.21.1-Pack.json").writeText(
+            """{"id":"1.21.1-Pack","inheritsFrom":"fabric-1.21.1","type":"release"}"""
+        )
+        val ids = manager().getLocalVersions().map { it.id }
+        assertFalse(ids.contains("1.21.1-Pack"))
+        assertFalse(ids.contains("fabric-1.21.1"))
+    }
+
+    @Test
     fun emptyVersionsDir_emptyList() {
         versionsDir().mkdirs()
         assertTrue(manager().getLocalVersions().isEmpty())

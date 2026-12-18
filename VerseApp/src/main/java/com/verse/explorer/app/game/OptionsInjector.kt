@@ -138,10 +138,13 @@ class OptionsInjector(private val activity: Context) {
         repository: DefaultGameRepository,
         version: Version,
         renderer: String,
-        backendOverride: String? = null
+        backendOverride: String? = null,
+        mcVersion: String? = null
     ) {
         runCatching {
             val runDir = repository.getRunDirectory(version.id)
+            // 实例 id 可能不是 MC 版本号（整合包用包名作 id），版本门控一律用解析出的真实版本
+            val resolvedMc = mcVersion?.takeIf { it.isNotBlank() } ?: version.id
 
             // GL 渲染器强制 opengl（Vulkan 后端下其窗口/EGL 初始化失败
             // "Failed to query window size in pixels: Invalid window"）；
@@ -166,8 +169,8 @@ class OptionsInjector(private val activity: Context) {
                 // Zink / Freedreno 等 Vulkan 渲染器：尊重用户选择
                 chosen != "default" -> chosen
                 // 未显式选择时，只有确实检测到该版本 Vulkan 可用才写 vulkan，否则交给游戏探测
-                com.verse.explorer.app.device.VulkanCheckManager.hasVulkanBackend(version.id) &&
-                    com.verse.explorer.app.device.VulkanCheckManager.cachedSupport(activity, version.id) == true -> "vulkan"
+                com.verse.explorer.app.device.VulkanCheckManager.hasVulkanBackend(resolvedMc) &&
+                    com.verse.explorer.app.device.VulkanCheckManager.cachedSupport(activity, resolvedMc) == true -> "vulkan"
                 else -> "default"
             }
 
@@ -187,13 +190,13 @@ class OptionsInjector(private val activity: Context) {
             // 渲染器支持上限校验：超出上限的渲染器跑新版本会在初始化阶段直接崩，
             // 日志里先标出来，便于对照崩溃报告判断（不阻断启动，用户可换渲染器）
             val maxVer = rendererConfig?.maxMcVersion
-            if (!maxVer.isNullOrBlank() && version.id.isNotBlank() &&
+            if (!maxVer.isNullOrBlank() && resolvedMc.isNotBlank() &&
                 com.tungsten.fclcore.util.versioning.GameVersionNumber.compare(
-                    com.verse.explorer.app.device.normalizeMcVersion(version.id), maxVer
+                    com.verse.explorer.app.device.normalizeMcVersion(resolvedMc), maxVer
                 ) > 0
             ) {
                 VerseLogger.warn(
-                    "渲染器 $renderer 最高支持 MC $maxVer，当前版本 ${version.id} 超出上限，可能出现图形初始化崩溃",
+                    "渲染器 $renderer 最高支持 MC $maxVer，当前版本 ${resolvedMc}（实例 ${version.id}）超出上限，可能出现图形初始化崩溃",
                     TAG
                 )
             }

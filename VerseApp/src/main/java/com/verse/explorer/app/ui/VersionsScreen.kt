@@ -232,7 +232,13 @@ fun VersionsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteVersion(showDeleteConfirm!!)
+                        val ok = viewModel.deleteVersion(showDeleteConfirm!!)
+                        if (!ok) {
+                            android.widget.Toast.makeText(
+                                context, "删除失败：版本目录被占用，请关闭游戏后重试",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                         showDeleteConfirm = null
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = VerseColors.PcRed)

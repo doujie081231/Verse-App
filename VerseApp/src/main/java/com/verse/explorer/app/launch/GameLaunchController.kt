@@ -601,7 +601,7 @@ class GameLaunchController(private val context: Context) {
 
             val (useTurnip, driverPath) = vulkanDriverSelection(cachedVersion.id)
             val ensure = VulkanCheckManager.ensureSupported(
-                context, cachedVersion.id, useTurnip, driverPath
+                context, mcVersionOf(cachedVersion.id), useTurnip, driverPath
             )
             var continueLaunch = true
             if (ensure == VulkanEnsureResult.SUPPORTED) {
@@ -614,7 +614,7 @@ class GameLaunchController(private val context: Context) {
                         steps[stepIdx] = LaunchStep("Vulkan 检查", "检测中...", "code")
                         emitState(LaunchPhase.FILE_CHECK, steps, stepIdx, "正在检测设备 Vulkan 支持...")
                         val capabilities = VulkanCheckManager.check(context, useTurnip, driverPath)
-                        val support = capabilities?.supportFor(normalizeMcVersion(cachedVersion.id))
+                        val support = capabilities?.supportFor(mcVersionOf(cachedVersion.id))
                         val supported = support?.isSupported == true
                         val missingRequired = support?.missingRequired
                             ?.map { it.dependency.name }.orEmpty()

@@ -160,6 +160,15 @@ class VersionManager(private val gameDir: File) {
                 val version = gson.fromJson(jsonText, MinecraftVersion::class.java)
                 // 目录名才是版本 id（json 内的 id 可能与目录名不一致）
                 val normalized = if (version.id == versionDir.name) version else version.copy(id = versionDir.name)
+                // inheritsFrom 指向的父版本不存在时启动仓库会忽略该版本（启动时报 does not exist），
+                // 列表里也不能再把这种孤儿版本当成已安装（删了基础版本后它就不再显示）
+                if (!isInheritanceResolvable(versionsDir, normalized.inheritsFrom)) {
+                    Log.d(
+                        "VersionManager",
+                        "Skipping ${versionDir.name}: inheritsFrom=${normalized.inheritsFrom} not installed"
+                    )
+                    return@mapNotNull null
+                }
                 Log.d("VersionManager", "Loaded local version: ${normalized.id} (${normalized.type})")
                 normalized.copy(loaderHint = detectLoaderFromJson(jsonText))
             } catch (e: Exception) {
@@ -167,6 +176,30 @@ class VersionManager(private val gameDir: File) {
                 null
             }
         }
+    }
+
+    /**
+     * 继承链是否完整：父版本 json 必须存在且可解析，并递归校验父版本自己的
+     * `inheritsFrom`；缺失/损坏/成环都返回 false。
+     */
+    private fun isInheritanceResolvable(versionsDir: File, inheritsFrom: String?): Boolean {
+        var current = inheritsFrom?.takeIf { it.isNotBlank() } ?: return true
+        val visited = HashSet<String>()
+        while (current.isNotBlank() && visited.size < 16 && visited.add(current)) {
+            val dir = File(versionsDir, current)
+            if (!dir.isDirectory || dir.name.endsWith(REMOVED_SUFFIX)) return false
+            val jsonFile = File(dir, "${dir.name}.json").takeIf { it.isFile }
+                ?: dir.listFiles { f -> f.isFile && f.name.endsWith(".json", ignoreCase = true) }
+                    ?.singleOrNull()
+            val jsonText = runCatching { jsonFile?.readText() }.getOrNull() ?: return false
+            val parent = runCatching {
+                val obj = JsonParser.parseString(jsonText).asJsonObject
+                val p = obj.get("inheritsFrom")
+                if (p != null && p.isJsonPrimitive) p.asString else null
+            }.getOrNull()
+            current = parent?.takeIf { it.isNotBlank() } ?: return true
+        }
+        return false
     }
 
     /**

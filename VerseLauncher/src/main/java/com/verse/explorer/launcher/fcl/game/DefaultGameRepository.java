@@ -21,6 +21,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -201,8 +202,32 @@ public class DefaultGameRepository implements GameRepository {
                 String id = dir.getName();
                 File json = new File(dir, id + ".json");
                 if (!json.exists()) {
-                    Log.w(TAG, "refreshVersions: " + dir + " has no " + id + ".json");
-                    continue;
+                    // 目录里只有一个 json 时把它改名为 <id>.json（jar 同步改名），
+                    // 否则 UI 能识别（唯一 json 兜底）但启动仓库找不到版本，
+                    // 表现为「列表里有、启动报 does not exist」。
+                    List<File> jsons = new ArrayList<>();
+                    File[] jsonFiles = dir.listFiles(f -> f.isFile() && f.getName().endsWith(".json"));
+                    if (jsonFiles != null) {
+                        for (File f : jsonFiles) jsons.add(f);
+                    }
+                    if (jsons.size() == 1) {
+                        File single = jsons.get(0);
+                        Log.i(TAG, "Renaming json file " + single + " to " + json);
+                        if (!single.renameTo(json)) {
+                            Log.w(TAG, "Cannot rename json file, ignoring version " + id);
+                            continue;
+                        }
+                        String oldName = single.getName();
+                        String oldBase = oldName.substring(0, oldName.length() - ".json".length());
+                        File jar = new File(dir, oldBase + ".jar");
+                        if (jar.exists() && !jar.renameTo(new File(dir, id + ".jar"))) {
+                            Log.w(TAG, "Cannot rename jar file, ignoring version " + id);
+                            continue;
+                        }
+                    } else {
+                        Log.w(TAG, "refreshVersions: " + dir + " has no " + id + ".json");
+                        continue;
+                    }
                 }
                 try {
                     Version version = readVersionJson(json);

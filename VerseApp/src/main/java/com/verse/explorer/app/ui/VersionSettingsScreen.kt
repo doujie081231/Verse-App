@@ -465,9 +465,16 @@ fun VersionSettingsScreen(
                                 navController.navigateUp()
                             }
                         } else {
-                            viewModel.deleteVersion(versionId)
-                            VersionMetaRepository.remove(context, versionId)
-                            navController.navigateUp()
+                            val ok = viewModel.deleteVersion(versionId)
+                            if (!ok) {
+                                android.widget.Toast.makeText(
+                                    context, "删除失败：版本目录被占用，请关闭游戏后重试",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                VersionMetaRepository.remove(context, versionId)
+                                navController.navigateUp()
+                            }
                         }
                     }
                 ) { Text("删除") }

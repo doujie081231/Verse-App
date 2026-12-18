@@ -406,6 +406,12 @@ class GameLaunchOrchestrator(
         val fclVersion = resolveFclVersion(params, gameDir)
         VerseLogger.info("[1/9 版本解析] ${fclVersion.id}, mainClass=${fclVersion.getMainClass()}, 耗时=${elapsed(t0)}ms", TAG)
 
+        // 实例 id 未必是 MC 版本号（整合包实例叫「Fabulously Optimized」）：
+        // 所有按 26.x 门控的逻辑（Vulkan 环境注入 / vkshim 能力评估）都必须用解析出的真实 MC 版本
+        val versionMc = params.mcVersion?.takeIf { it.isNotBlank() }
+            ?: McVersionResolver.resolve(gameDir, params.versionId)
+            ?: fclVersion.id
+
         // 1.5) 模组兼容性预检：不兼容的模组（加载器不对 / MC 版本不符 / Java 不够）
         // 以前只能在游戏里静默失败或崩溃，用户无从得知原因（后台反馈「模组玩不了」）。
         // 这里提前到启动期给出条目式原因；版本设置里关掉「模组检查」可跳过。
@@ -447,7 +453,8 @@ class GameLaunchOrchestrator(
         optionsInjector.injectGameLanguage(repository, fclVersion)
         optionsInjector.injectGraphicsBackend(
             repository, fclVersion, params.renderer,
-            if (!verSettings.usesGlobal) verSettings.graphicsBackend else null
+            if (!verSettings.usesGlobal) verSettings.graphicsBackend else null,
+            mcVersion = versionMc
         )
         optionsInjector.dumpRenderOptions(repository, fclVersion, params)
         VerseLogger.info("[6/9 启动选项] renderer=${params.renderer}, options=${launchOptions.fullSummary()}, 耗时=${elapsed(t0)}ms", TAG)
@@ -534,7 +541,7 @@ class GameLaunchOrchestrator(
             // 就会拿到缺扩展的系统加载器 → 调用未实现入口 → SIGSEGV(pc=0)/退出码 6。
             // FCL 对 26.2+ 一律先做这一步能力评估（它还会据此拦截不支持 26.3 的机器）。
             runCatching {
-                if (com.verse.explorer.app.device.VulkanCheckManager.hasVulkanBackend(fclVersion.id)) {
+                if (com.verse.explorer.app.device.VulkanCheckManager.hasVulkanBackend(versionMc)) {
                     // Turnip（freedreno）只实现 Qualcomm Adreno（versesdl 的探测也是按
                     // vendorID 0x5143 判定的）。Mali 等非高通设备上选 Turnip 只会白白
                     // 探测失败再回落系统驱动，而「用 Turnip 探测」得到的结论（usedCustomDriver=true
@@ -550,7 +557,7 @@ class GameLaunchOrchestrator(
                     else SettingsRepository.getVkDriverSystem())
                     val driverPath = if (useTurnip) activity.applicationInfo.nativeLibraryDir else null
                     var ensure = com.verse.explorer.app.device.VulkanCheckManager.ensureSupported(
-                        activity, fclVersion.id, useTurnip, driverPath
+                        activity, versionMc, useTurnip, driverPath
                     )
                     // 换过「驱动来源（系统驱动 / Turnip）」后旧记录对不上，ensureSupported 只会返回
                     // NEED_CHECK 并把 shim 门控留在安全侧（关闭）。以前这里直接照常启动，
@@ -563,7 +570,7 @@ class GameLaunchOrchestrator(
                             activity, useTurnip, driverPath
                         )
                         ensure = com.verse.explorer.app.device.VulkanCheckManager.ensureSupported(
-                            activity, fclVersion.id, useTurnip, driverPath
+                            activity, versionMc, useTurnip, driverPath
                         )
                         VerseLogger.info(
                             "Vulkan 现场检测完成: 探测=${caps != null}, 结论=$ensure, " +
@@ -573,13 +580,13 @@ class GameLaunchOrchestrator(
                     }
                     VerseLogger.info(
                         "Vulkan 能力评估: shim=${com.verse.explorer.app.device.VulkanCheckManager.needsVulkanShim}" +
-                            "（版本=${fclVersion.id}, turnip=$useTurnip, 结论=$ensure）", TAG
+                            "（版本=${fclVersion.id}/${versionMc}, turnip=$useTurnip, 结论=$ensure）", TAG
                     )
 
                     // 能力不足时把缺失项列出来，让用户自己决定是否继续（对齐 ZL2 的
                     // decideVulkanLaunch：不擅自拦，也不静默启动后进游戏闪退）
                     if (ensure == com.verse.explorer.app.device.VulkanEnsureResult.UNSUPPORTED) {
-                        val support = caps?.supportFor(fclVersion.id)
+                        val support = caps?.supportFor(versionMc)
                         val missing = support?.missingRequired
                             ?.joinToString("\n") { "· ${it.dependency.name}" }
                             .orEmpty()
@@ -600,7 +607,7 @@ class GameLaunchOrchestrator(
             // LWJGL/SDL 的 Vulkan 加载统一包装到 libvkshim.so（VULKAN_PTR）合成该扩展。
             // 仅 arm64-v8a 真机路径启用（模拟器 x86_64 / OpenGL 后端不受影响）。
             val vulkanEnv = LaunchDevicePolicy.vulkanEnvironment(
-                mcVersionMajor = params.mcVersionMajor,
+                mcVersionMajor = McVersionResolver.major(versionMc),
                 supported64BitAbis = android.os.Build.SUPPORTED_64_BIT_ABIS.toList(),
                 vkDriverSystem = if (!verSettings.usesGlobal) verSettings.vkDriverSystem
                 else SettingsRepository.getVkDriverSystem(),
