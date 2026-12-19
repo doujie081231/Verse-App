@@ -78,6 +78,35 @@ object ResourceCompatibility {
             .firstOrNull { isCompatibleForDependency(it, target, modOnly) }
     }
 
+    /**
+     * 安装对话框里的目标实例顺序：列出全部实例、不做过滤；
+     * 与所选文件兼容的排最前，同为兼容/不兼容时带模组加载器的排前（仅模组需要排）。
+     */
+    fun <T> orderInstallTargets(
+        targets: List<T>,
+        id: (T) -> String,
+        compatible: (T) -> Boolean,
+        hasLoader: (T) -> Boolean = { true }
+    ): List<T> = targets.sortedWith(
+        compareByDescending<T> { compatible(it) }
+            .thenByDescending { hasLoader(it) }
+    )
+
+    /**
+     * 安装对话框的默认勾选实例：
+     * 优先「最近使用且兼容」→ 任一兼容 → 最近使用（无兼容实例时，如原版实例装模组）→ 第一个实例。
+     * 只影响默认勾选，不阻止用户手动选择其他实例。
+     */
+    fun <T> pickDefaultInstallTarget(
+        targets: List<T>,
+        id: (T) -> String,
+        compatible: (T) -> Boolean,
+        preferredId: String?
+    ): T? = targets.firstOrNull { id(it) == preferredId && compatible(it) }
+        ?: targets.firstOrNull { compatible(it) }
+        ?: targets.firstOrNull { id(it) == preferredId }
+        ?: targets.firstOrNull()
+
     private fun matchesGameVersion(version: ResourceVersion, target: ResourceTarget): Boolean {
         val targetMc = target.mcVersion?.trim().orEmpty()
         if (targetMc.isEmpty()) return true

@@ -75,6 +75,53 @@ class ResourceCompatibilityTest {
     }
 
     @Test
+    fun vanillaTargetStaysSelectableForModInstall() {
+        // 原版实例（无加载器）装「支持同版本 MC 的模组」：适配标记仍为 false，
+        // 但安装目标列表必须列出全部实例且默认仍能选中它，不能被「没有匹配实例」挡在安装之外
+        val vanilla263 = ResourceTarget("26.3", "26.3", emptySet())
+        val mod263fabric = version("mod-26.3-fabric", listOf("26.3"), listOf("fabric"))
+        assertFalse(ResourceCompatibility.isCompatible(mod263fabric, vanilla263, checkLoader = true))
+
+        val targets = listOf(vanilla263)
+        val ordered = ResourceCompatibility.orderInstallTargets(
+            targets = targets,
+            id = { it.id },
+            compatible = { ResourceCompatibility.isCompatible(mod263fabric, it, true) },
+            hasLoader = { it.loaders.isNotEmpty() }
+        )
+        assertEquals(listOf("26.3"), ordered.map { it.id })
+        val picked = ResourceCompatibility.pickDefaultInstallTarget(
+            targets = ordered,
+            id = { it.id },
+            compatible = { ResourceCompatibility.isCompatible(mod263fabric, it, true) },
+            preferredId = "26.3"
+        )
+        assertEquals("26.3", picked?.id)
+    }
+
+    @Test
+    fun installTargetsKeepAllAndDefaultToCompatible() {
+        // 26.4 Fabric 模组：最近使用的不兼容实例（1.20.1-Forge）不能当默认勾选，
+        // 兼容的 26.4-Fabric 排前面并默认选中；不兼容实例仍保留在列表里可选
+        val mod264 = version("mod-26.4-fabric", listOf("26.4"), listOf("fabric"))
+        val targets = listOf(forge1201, fabric264)
+        val ordered = ResourceCompatibility.orderInstallTargets(
+            targets = targets,
+            id = { it.id },
+            compatible = { ResourceCompatibility.isCompatible(mod264, it, true) },
+            hasLoader = { it.loaders.isNotEmpty() }
+        )
+        assertEquals(listOf("26.4-Fabric", "1.20.1-Forge"), ordered.map { it.id })
+        val picked = ResourceCompatibility.pickDefaultInstallTarget(
+            targets = ordered,
+            id = { it.id },
+            compatible = { ResourceCompatibility.isCompatible(mod264, it, true) },
+            preferredId = "1.20.1-Forge"
+        )
+        assertEquals("26.4-Fabric", picked?.id)
+    }
+
+    @Test
     fun loaderVersionsSortNewestFirst() {
         val sorted = LoaderVersionOrder.sortDescendingStrings(
             listOf("47.0.1", "47.0.0", "47.4.29", "47.10.1", "47.4.9")

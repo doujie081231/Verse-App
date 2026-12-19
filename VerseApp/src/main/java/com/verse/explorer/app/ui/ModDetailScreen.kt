@@ -206,8 +206,6 @@ fun ModDetailScreen(
     // 每个本地实例的「真实 MC 版本 + 加载器」（ModFilterResolver 读版本 json 解析），
     // 用于版本推荐、安装目标过滤与依赖挑选——对齐 ZL2 的 isVersionAdapt / isCompatibleWith
     var targetProfiles by remember { mutableStateOf<Map<String, ResourceTarget>>(emptyMap()) }
-    // 选中的版本与任何已装实例都不兼容时的提示（不进入安装对话框）
-    var blockedInstallMessage by remember { mutableStateOf<String?>(null) }
 
     fun profileOf(versionId: String): ResourceTarget {
         targetProfiles[versionId]?.let { return it }
@@ -756,27 +754,24 @@ fun ModDetailScreen(
                 ?: installedVersions.firstOrNull()?.id
             if (probeId != null) alignSelectedVersionToLoader(probeId)
 
-            // 目标实例必须与所选资源文件兼容（MC 版本 + 加载器），对齐 ZL2 isVersionAdapt：
-            // 不兼容的实例不进入可选目标，避免 26.4 / 1.21.1 / Fabric 的模组装进 1.20.1-Forge
+            // 目标实例与资源下载对话框一致：列出全部已安装实例，不因加载器/版本差异拦截安装；
+            // 兼容实例只用于默认勾选优先（避免 26.4 模组默认装进 1.20.1-Forge，
+            // 也避免原版实例装模组时被「没有匹配实例」整段挡在安装之外）
             val ver = selectedVersion
             val checkLoader = projectType == "mod"
-            val compatibleTargets = if (ver == null) emptyList() else installedVersions.filter { tv ->
+            val compatibleIds = if (ver == null) emptySet() else installedVersions.filter { tv ->
                 val profile = profiles[tv.id] ?: profileOf(tv.id)
                 ResourceCompatibility.isCompatible(ver, profile, checkLoader)
-            }
-            if (ver != null && compatibleTargets.isEmpty() &&
-                !HorizonInstall.supportsRustTarget(context, projectType)
-            ) {
-                blockedInstallMessage =
-                    "选中的版本「${ver.versionNumber.ifBlank { ver.name }}」适用环境：${resourceEnvLabel(ver)}。\n" +
-                        "已安装的游戏版本里没有匹配的实例（需要相同的 MC 版本与加载器）。\n" +
-                        "请先在版本列表选择适配当前实例的版本，或先安装对应的游戏版本。"
-                return@launch
-            }
-            val targets = listOfNotNull(
-                compatibleTargets.firstOrNull { it.id == probeId } ?: compatibleTargets.firstOrNull()
+            }.map { it.id }.toSet()
+            val defaultTarget = ResourceCompatibility.pickDefaultInstallTarget(
+                targets = installedVersions,
+                id = { it.id },
+                compatible = { it.id in compatibleIds },
+                preferredId = probeId
             )
-            installDependencyItems = withContext(Dispatchers.IO) { loadInstallDependencies(targets) }
+            installDependencyItems = withContext(Dispatchers.IO) {
+                loadInstallDependencies(listOfNotNull(defaultTarget))
+            }
             showInstallDialog = true
         }
     }
@@ -933,20 +928,8 @@ fun ModDetailScreen(
     ) {
         val ver = selectedVersion ?: return
         if (targetVersions.isEmpty() && !alsoHorizon) return
-        // 兜底校验：所选文件必须适配每个目标实例（MC 版本 + 加载器），不匹配直接拒绝，
-        // 防止任何入口把 26.4 / 1.21.1 / 别的加载器的模组装进当前实例（对齐 ZL2 isVersionAdapt）
-        val checkLoader = projectType == "mod"
-        val badTarget = targetVersions.firstOrNull { tv ->
-            !ResourceCompatibility.isCompatible(ver, profileOf(tv.id), checkLoader)
-        }
-        if (badTarget != null) {
-            val profile = profileOf(badTarget.id)
-            blockedInstallMessage =
-                "「${ver.versionNumber.ifBlank { ver.name }}」适用环境：${resourceEnvLabel(ver)}，\n" +
-                    "与目标版本 ${badTarget.id}（${targetEnvLabel(profile)}）不兼容，已取消安装。\n" +
-                    "请在版本列表选择适配该实例的版本。"
-            return
-        }
+        // 不按兼容性拦截安装：目标实例在对话框中全部可选（默认勾选兼容实例），
+        // 用户明确选择后按选择执行
         // 版本/整合包下载期间禁止其他下载（独占规则）
         if (!DownloadCenter.canStart(exclusive = false)) {
             Toast.makeText(context, "版本/整合包下载中，暂时无法进行其他下载", Toast.LENGTH_SHORT).show()
@@ -1392,20 +1375,19 @@ fun ModDetailScreen(
         }
 
         if (showInstallDialog) {
-            // 只列出与所选文件兼容的实例（MC 版本 + 加载器），对齐 ZL2 isVersionAdapt：
-            // 旧实现列出所有实例，不兼容的实例也会被默认勾中，于是 26.4 的模组装进了 1.20.1
+            // 与资源下载对话框一致：全部已安装实例都列出来，可自由勾选，不按兼容性过滤；
+            // 兼容的排最前（模组时带加载器的再排前），原版实例也能选（列表里标注「原版（无加载器）」）
             val ver = selectedVersion
             val checkLoader = projectType == "mod"
-            val compatibleVersions = installedVersions.filter { tv ->
-                ver == null || ResourceCompatibility.isCompatible(ver, profileOf(tv.id), checkLoader)
-            }
-            // 带加载器的版本排前面（模组通常需要加载器），原版同样可选并在列表里标注；
-            // 材质包/光影与加载器无关，顺序不变
-            val installableVersions = if (projectType == "mod") {
-                compatibleVersions.sortedByDescending { it.loaderHint != null }
-            } else {
-                compatibleVersions
-            }
+            val compatibleIds = if (ver == null) emptySet() else installedVersions.filter { tv ->
+                ResourceCompatibility.isCompatible(ver, profileOf(tv.id), checkLoader)
+            }.map { it.id }.toSet()
+            val installableVersions = ResourceCompatibility.orderInstallTargets(
+                targets = installedVersions,
+                id = { it.id },
+                compatible = { it.id in compatibleIds },
+                hasLoader = { it.loaderHint != null }
+            )
             // Rust 版在不在可选目标里：要求 Rust 版已安装，且这个资源类型引擎真能吃
             val rustTarget = HorizonInstall.supportsRustTarget(context, projectType)
             ResourceInstallDialog(
@@ -1455,11 +1437,12 @@ fun ModDetailScreen(
                         iconBg = VerseColors.PcOrange.copy(alpha = 0.15f)
                     )
                 ) else emptyList(),
-                defaultSelectedId = installableVersions
-                    .firstOrNull { it.id == SettingsRepository.getCustomSetting("last_version") }
-                    ?.id
-                    ?: installableVersions.firstOrNull()?.id
-                    ?: if (rustTarget) HorizonLauncher.VERSION_ID else null,
+                defaultSelectedId = ResourceCompatibility.pickDefaultInstallTarget(
+                    targets = installableVersions,
+                    id = { it.id },
+                    compatible = { it.id in compatibleIds },
+                    preferredId = SettingsRepository.getCustomSetting("last_version")
+                )?.id ?: if (rustTarget) HorizonLauncher.VERSION_ID else null,
                 dependencies = installDependencyItems,
                 // 点依赖条目 → 打开该前置自己的详情页
                 onDependencyClick = { item ->
@@ -1487,16 +1470,6 @@ fun ModDetailScreen(
             NoInstalledVersionsDialog(onDismiss = { showNoVersionsWarning = false })
         }
 
-        blockedInstallMessage?.let { message ->
-            VerseAlertDialog(
-                title = "版本不兼容",
-                message = message,
-                confirmText = "知道了",
-                dismissText = "关闭",
-                onConfirm = { blockedInstallMessage = null },
-                onDismiss = { blockedInstallMessage = null }
-            )
-        }
     }
 
     val viewUrl = galleryView
