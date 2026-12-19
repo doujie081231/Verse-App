@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -25,6 +26,7 @@ import androidx.navigation.compose.rememberNavController
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.verse.explorer.app.data.AnnouncementRepository
+import com.verse.explorer.app.data.AppLaunchGate
 import com.verse.explorer.app.data.MonthlySponsors
 import com.verse.explorer.app.data.SponsorsRepository
 import com.verse.explorer.app.data.UpdateChecker
@@ -45,7 +47,11 @@ import com.verse.explorer.app.ui.guide.VerseGuideOverlay
 import com.verse.explorer.app.ui.guide.VerseGuideProgress
 import com.verse.explorer.app.ui.guide.guideAnchor
 import com.verse.explorer.app.ui.guide.verseHomeGuideSteps
+import com.verse.explorer.app.ui.home.EnvelopeIntroGate
+import com.verse.explorer.app.ui.home.EnvelopeIntroOverlay
 import com.verse.explorer.app.ui.theme.VerseColors
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import soup.compose.material.motion.animation.rememberSlideDistance
 
 sealed class Screen(
@@ -165,18 +171,87 @@ fun MainScreen(
         if (guideReplayTick > 0) guideVisible = true
     }
 
-    // 启动时自动检查更新：
-    // 1 小时限速，避免每次启动都请求；启动检查会跳过用户已忽略的版本
+    // 启动弹窗统一调度：更新 > 公告 > 上月星图提醒 > 信封，同一次启动最多只弹一个，
+    // 避免多个弹窗叠在一起；其中星图提醒与信封不参与首次打开（首开已有协议确认与新手引导），
+    // 第二次打开起才弹，并且各自每个自然月只弹一次。
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
+    var notice by remember { mutableStateOf<AnnouncementRepository.Notice?>(null) }
+    var sponsorsReport by remember { mutableStateOf<MonthlySponsors?>(null) }
+    var starNoticeVisible by remember { mutableStateOf(false) }
+    var starMapVisible by remember { mutableStateOf(false) }
+    // 冷启动信封：每月弹一次，是否出现由下面的统一调度决定
+    var envelopeVisible by rememberSaveable { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
-        if (UpdateChecker.isWithinRateLimit(context, UpdateChecker.STARTUP_INTERVAL_MS)) {
-            return@LaunchedEffect
+        // 打开次数与协议/引导状态：决定展示型弹窗（星图提醒、信封）能不能出现
+        val openCount = AppLaunchGate.openCount(context)
+        val agreementAccepted = isAgreementAccepted()
+
+        coroutineScope {
+            // 三个启动检查并行拉取，展示时按优先级取第一个命中的
+            val updateDeferred = async {
+                if (UpdateChecker.isWithinRateLimit(context, UpdateChecker.STARTUP_INTERVAL_MS)) {
+                    null
+                } else {
+                    val info = UpdateChecker.check()
+                    UpdateChecker.updateLastCheckTime(context)
+                    // 启动检查会跳过用户已忽略的版本
+                    if (info != null && UpdateChecker.ignoredVersion(context) >= info.versionCode) {
+                        null
+                    } else {
+                        info
+                    }
+                }
+            }
+            val noticeDeferred = async { AnnouncementRepository.fetchPending(context) }
+            val sponsorsDeferred = async { SponsorsRepository.load(context) }
+
+            // 1. 版本更新最紧急，命中就只弹更新
+            val update = updateDeferred.await()
+            if (update != null) {
+                updateInfo = update
+                return@coroutineScope
+            }
+
+            // 2. 其次是公告
+            val pendingNotice = noticeDeferred.await()
+            if (pendingNotice != null) {
+                notice = pendingNotice
+                return@coroutineScope
+            }
+
+            val data = sponsorsDeferred.await()
+
+            // 3. 上月赞助结算提醒：同一结算月只提醒一次（首次打开 / 引导未结束 / 未同意协议时不弹）
+            if (data != null && AppLaunchGate.shouldShowStarReport(
+                    openCount = openCount,
+                    agreementAccepted = agreementAccepted,
+                    guideVisible = guideVisible,
+                    reportMonth = data.lastMonth.month,
+                    sponsorCount = data.lastMonth.list.size,
+                    lastShownMonth = SponsorsRepository.lastReportMonth(context)
+                )
+            ) {
+                sponsorsReport = data
+                starNoticeVisible = true
+                return@coroutineScope
+            }
+
+            // 4. 信封：每个自然月弹一次；前面已有弹窗命中时不标记，留到下一次打开再出现
+            val month = SponsorsRepository.currentMonth()
+            if (AppLaunchGate.shouldShowEnvelope(
+                    openCount = openCount,
+                    agreementAccepted = agreementAccepted,
+                    guideVisible = guideVisible,
+                    consumedInProcess = EnvelopeIntroGate.consumed,
+                    lastShownMonth = SponsorsRepository.lastEnvelopeMonth(context),
+                    currentMonth = month
+                )
+            ) {
+                SponsorsRepository.markEnvelopeShown(context, month)
+                envelopeVisible = true
+            }
         }
-        val info = UpdateChecker.check()
-        UpdateChecker.updateLastCheckTime(context)
-        if (info == null) return@LaunchedEffect
-        if (UpdateChecker.ignoredVersion(context) >= info.versionCode) return@LaunchedEffect
-        updateInfo = info
     }
     updateInfo?.let { info ->
         UpdateDialog(
@@ -208,15 +283,7 @@ fun MainScreen(
         )
     }
 
-    // 启动时拉一次公告（后台发布、24 小时内有效、确认过的不再弹）。
-    // 与版本检查相互独立：公告失败静默，不影响启动流程，也不和更新弹窗抢屏
-    // ——两者同时命中时，版本更新优先，公告等下次启动（更新更紧急）。
-    var notice by remember { mutableStateOf<AnnouncementRepository.Notice?>(null) }
-    LaunchedEffect(Unit) {
-        val pending = AnnouncementRepository.fetchPending(context) ?: return@LaunchedEffect
-        if (updateInfo != null) return@LaunchedEffect
-        notice = pending
-    }
+    // 公告：后台发布、24 小时内有效、确认过的不再弹（拉取与优先级在启动调度里）
     notice?.let { n ->
         AnnouncementDialog(
             notice = n,
@@ -228,22 +295,7 @@ fun MainScreen(
         )
     }
 
-    // 上月赞助结算：每月只自动弹一次。启动时先给一条消息弹窗，
-    // 点「查看星图」再进全屏星图——名单不再堆在弹窗里，星图才是主展示面。
-    // 三种启动弹窗不叠在一起：更新最紧急，其次公告，最后才轮到赞助。
-    var sponsorsReport by remember { mutableStateOf<MonthlySponsors?>(null) }
-    var starNoticeVisible by remember { mutableStateOf(false) }
-    var starMapVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        val data = SponsorsRepository.load(context) ?: return@LaunchedEffect
-        val last = data.lastMonth
-        if (last.list.isEmpty()) return@LaunchedEffect
-        if (last.month == SponsorsRepository.lastReportMonth(context)) return@LaunchedEffect
-        if (updateInfo != null) return@LaunchedEffect
-        if (notice != null) return@LaunchedEffect
-        sponsorsReport = data
-        starNoticeVisible = true
-    }
+    // 上月赞助结算：消息弹窗点「查看星图」再进全屏星图——名单不再堆在弹窗里，星图才是主展示面
     sponsorsReport?.let { data ->
         val month = data.lastMonth.month
         if (starNoticeVisible) {
@@ -436,6 +488,17 @@ fun MainScreen(
         // 全局下载浮层:底部总进度条 + 可展开任务面板，任意页面可见；
         // 点任务卡片可跳回任务所属页面（版本/整合包下载弹窗支持最小化-恢复）
         DownloadDock(navController = navController)
+
+        // 信封：月度弹窗之一，由启动弹窗调度决定是否出现；盖在导航栏与引导之上，
+        // 点击信封抽出信纸，再点一次收起并淡出
+        if (envelopeVisible) {
+            EnvelopeIntroOverlay(
+                onDismiss = {
+                    EnvelopeIntroGate.consumed = true
+                    envelopeVisible = false
+                }
+            )
+        }
 
         // 首次使用引导：从主页开始，之后沿顶部导航逐个页面讲解（每一步自己切页）。
         // 因此显示条件不再限定在主页，只要求「引导还在」且「没有更新弹窗抢焦点」。

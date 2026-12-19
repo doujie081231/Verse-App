@@ -127,6 +127,9 @@ class MainActivity : ComponentActivity() {
             (applicationContext as? com.verse.explorer.app.VerseApplication)?.writeBootLog("MainActivity.onCreate started")
         } catch (_: Throwable) {}
 
+        // 记录打开次数：展示型弹窗（星图提醒 / 信封）首次打开不弹，第二次打开起才弹
+        runCatching { com.verse.explorer.app.data.AppLaunchGate.recordOpen(this) }
+
         // 通知权限（Android 13+ 需运行时授权）：授权后立刻做一次版本检查，
         // 有新版本就发通知；之后由 UpdateNotifier 的 6 小时定时任务接管
         requestUpdateNotificationPermission()

@@ -25,7 +25,12 @@ object SponsorsRepository {
     private const val PREFS = "launcher"
     private const val KEY_CACHE = "sponsors_cache"
     private const val KEY_CACHE_AT = "sponsors_cache_at"
+    private const val KEY_CACHE_VERSION = "sponsors_cache_version"
+
+    /** 缓存版本：名单数据结构或数据语义变化时加一，让旧缓存立即失效重拉 */
+    private const val CACHE_VERSION = 2
     private const val KEY_LAST_REPORT = "sponsors_last_report_month"
+    private const val KEY_ENVELOPE_MONTH = "envelope_last_shown_month"
 
     /** 名单缓存有效期 */
     private const val CACHE_TTL_MS = 24L * 60 * 60 * 1000
@@ -44,7 +49,9 @@ object SponsorsRepository {
             val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val cachedBody = prefs.getString(KEY_CACHE, null)
             val cachedAt = prefs.getLong(KEY_CACHE_AT, 0L)
-            val cached = cachedBody?.let(SponsorJson::parse)
+            // 旧版本缓存（v1 的名单头像全为空）视为无缓存，下次打开立即重拉
+            val cachedVersion = prefs.getInt(KEY_CACHE_VERSION, 1)
+            val cached = if (cachedVersion == CACHE_VERSION) cachedBody?.let(SponsorJson::parse) else null
             val fresh = cached != null && System.currentTimeMillis() - cachedAt < CACHE_TTL_MS
 
             if (!forceRefresh && fresh) return@withContext cached
@@ -55,6 +62,7 @@ object SponsorsRepository {
                 prefs.edit()
                     .putString(KEY_CACHE, body)
                     .putLong(KEY_CACHE_AT, System.currentTimeMillis())
+                    .putInt(KEY_CACHE_VERSION, CACHE_VERSION)
                     .apply()
                 return@withContext remote
             }
@@ -81,6 +89,20 @@ object SponsorsRepository {
         if (month.isBlank()) return
         prefs(context).edit().putString(KEY_LAST_REPORT, month).apply()
     }
+
+    /** 信封上次出现的自然月，`YYYY-MM`；没出现过为空串 */
+    fun lastEnvelopeMonth(context: Context): String =
+        prefs(context).getString(KEY_ENVELOPE_MONTH, "").orEmpty()
+
+    /** 记账：这个自然月的信封已经出现过，本月内不再自动弹 */
+    fun markEnvelopeShown(context: Context, month: String) {
+        if (month.isBlank()) return
+        prefs(context).edit().putString(KEY_ENVELOPE_MONTH, month).apply()
+    }
+
+    /** 当前自然月，`YYYY-MM`，与远端名单里的月份同格式 */
+    fun currentMonth(): String =
+        java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.ROOT).format(java.util.Date())
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
