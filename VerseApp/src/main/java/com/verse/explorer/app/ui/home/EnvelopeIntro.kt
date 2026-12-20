@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -303,12 +304,14 @@ internal fun EnvelopeIntroOverlay(onDismiss: () -> Unit) {
         if (l != null) {
             Box(
                 modifier = Modifier
+                    // 信纸比屏幕高时会被滚到屏幕外：内容层按真实信纸高度测量，不受父布局屏幕高度约束
                     .offset {
                         IntOffset(
                             (l.sheetCx - l.sheetW / 2f).roundToInt(),
                             (l.sheetCy - l.sheetH / 2f).roundToInt()
                         )
                     }
+                    .wrapContentSize(Alignment.TopStart, unbounded = true)
                     .size(with(density) { l.sheetW.toDp() }, with(density) { l.sheetH.toDp() })
                     .graphicsLayer {
                         val o = (progress.value - ENVELOPE_ENTER_MS).coerceAtLeast(0f)
