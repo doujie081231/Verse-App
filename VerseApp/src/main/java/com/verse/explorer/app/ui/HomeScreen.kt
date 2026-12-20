@@ -248,6 +248,45 @@ fun HomeScreen(
             )
         }
 
+        // 渲染器超出最高支持版本：先确认再启动（对齐 ZL2）
+        val rendererLimit by launchController.rendererLimitDialog.collectAsState()
+        rendererLimit?.let { limit ->
+            androidx.compose.ui.window.Dialog(onDismissRequest = { launchController.rendererLimitCancel() }) {
+                Surface(
+                    modifier = Modifier.width(420.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = VerseColors.PcBgSecondary
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            "渲染器版本警告",
+                            color = VerseColors.PcTextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 17.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "当前渲染器「${limit.rendererName}」最高支持 MC ${limit.displayMax}，" +
+                                "当前游戏版本 ${limit.version} 超出上限。\n\n" +
+                                "继续使用可能导致着色器编译失败、渲染错误或游戏崩溃，是否仍要启动？",
+                            color = VerseColors.PcTextSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            PcButton("取消", { launchController.rendererLimitCancel() }, variant = PcButtonVariant.SECONDARY)
+                            Spacer(Modifier.width(10.dp))
+                            PcButton("坚持使用", { launchController.rendererLimitContinue() }, variant = PcButtonVariant.PRIMARY)
+                        }
+                    }
+                }
+            }
+        }
+
         // Vulkan 检测对话框：仅当所选渲染器/图形后端需要 Vulkan 时由启动流程弹出
         val vulkanGate by launchController.vulkanGateDialog.collectAsState()
         vulkanGate?.let { gate ->

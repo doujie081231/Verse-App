@@ -165,8 +165,9 @@ public class ModrinthCompletionTask extends Task<Void> {
             List<String> failed = new ArrayList<>();
             for (Task<?> task : dependencies) {
                 if (task.getException() == null) continue;
-                if (task instanceof FileDownloadTask) {
-                    failed.add(((FileDownloadTask) task).getFile().getName());
+                FileDownloadTask downloadTask = findDownloadTask(task);
+                if (downloadTask != null) {
+                    failed.add(downloadTask.getFile().getName());
                 }
                 if (failed.size() >= 5) break;
             }
@@ -174,6 +175,16 @@ public class ModrinthCompletionTask extends Task<Void> {
                     ? "整合包文件下载失败"
                     : "整合包部分文件下载失败: " + String.join("、", failed));
         }
+    }
+
+    /** 依赖列表里挂的是 withCounter 包装的 CountTask，向下找到真正的下载任务取文件名 */
+    private static FileDownloadTask findDownloadTask(Task<?> task) {
+        if (task instanceof FileDownloadTask) return (FileDownloadTask) task;
+        for (Task<?> dependent : task.getDependents()) {
+            FileDownloadTask found = findDownloadTask(dependent);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     /**

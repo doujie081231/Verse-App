@@ -77,6 +77,24 @@ class GameInputHandler(
     private var cancelMouseLeft = false
     private var cancelMouseRight = false
 
+    /** 捕获实体鼠标按键状态（对齐 ZL2 CapturedMouseButtons）：支持多键同时按下 */
+    private val physicalButtons = CapturedMouseButtons { button, pressed ->
+        dispatchMouseButton(button, pressed)
+    }
+
+    /** 失焦/取消手势时释放所有已上报的实体鼠标按键，避免粘键 */
+    fun resetMouseButtons() {
+        physicalButtons.reset()
+    }
+
+    private fun dispatchMouseButton(button: Int, pressed: Boolean) {
+        when (button) {
+            MotionEvent.BUTTON_PRIMARY -> sendKeyEvent(MOUSE_LEFT, pressed)
+            MotionEvent.BUTTON_SECONDARY -> sendKeyEvent(MOUSE_RIGHT, pressed)
+            MotionEvent.BUTTON_TERTIARY -> sendKeyEvent(MOUSE_MIDDLE, pressed)
+        }
+    }
+
     private val holdRunnable = Runnable {
         VerseLogger.debug("hold fire! gesture=${effectiveGestureMode()} grab=$isGrabbing cancelL=$cancelMouseLeft cancelR=$cancelMouseRight", "TouchDiag")
         if (!MenuSetting.isDisableGesture) {
@@ -254,44 +272,102 @@ class GameInputHandler(
      * 表现就是游戏里点一下合成两个、物品栏单击无效（反馈里的双击问题）。
      */
     fun handleExternalMouseEvent(event: MotionEvent): Boolean {
+        // 与 ZL2 SimpleMouseCapture 一致：每帧用 buttonState 差分维护按住的按键，
+        // 不依赖驱动是否发 ACTION_BUTTON_PRESS/RELEASE，同时按左右键也不会互相覆盖。
+        physicalButtons.onEvent(event.actionMasked, event.actionButton, event.buttonState)
         when (event.actionMasked) {
-            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
-                val press = event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS
-                when (event.actionButton) {
-                    MotionEvent.BUTTON_PRIMARY -> sendKeyEvent(MOUSE_LEFT, press)
-                    MotionEvent.BUTTON_SECONDARY -> sendKeyEvent(MOUSE_RIGHT, press)
-                    MotionEvent.BUTTON_TERTIARY -> sendKeyEvent(MOUSE_MIDDLE, press)
-                }
-            }
             MotionEvent.ACTION_SCROLL -> {
+                val hScroll = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
                 val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                for (i in 0 until kotlin.math.abs(vScroll.toInt())) {
-                    sendKeyEvent(if (vScroll > 0) MOUSE_SCROLL_UP else MOUSE_SCROLL_DOWN, true)
-                }
+                org.lwjgl.glfw.CallbackBridge.sendScroll(hScroll.toDouble(), vScroll.toDouble())
             }
         }
         return true
     }
 
+    /** 触控板最近一次板面坐标（未提供相对轴时用相邻差值算位移） */
+    private var touchpadLastX = Float.NaN
+    private var touchpadLastY = Float.NaN
+    private var touchpadLeftPressed = false
+
     fun handleCapturedPointer(event: MotionEvent): Boolean {
-        // 捕获态下 x/y 本身就是相对增量；部分驱动还会同时给出相对轴，优先取相对轴
-        if (event.actionMasked == MotionEvent.ACTION_MOVE ||
-            event.actionMasked == MotionEvent.ACTION_HOVER_MOVE
-        ) {
-            val rel = relativeAxes(event)
-            if (rel != null) {
-                applyMouseDelta(rel.first, rel.second)
-            } else {
-                var tX = event.x
-                var tY = event.y
-                for (i in 0 until event.historySize) {
-                    tX += event.getHistoricalX(i)
-                    tY += event.getHistoricalY(i)
+        // 对齐 ZL2 SimpleMouseCapture 的指针捕获处理：
+        // 非触控板按键交给 CapturedMouseButtons 差分，DOWN/UP 不依赖 actionButton。
+        val isTouchpad = event.isFromSource(InputDevice.SOURCE_TOUCHPAD)
+        if (!isTouchpad) {
+            physicalButtons.onEvent(event.actionMasked, event.actionButton, event.buttonState)
+        }
+        if (isTouchpad) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_HOVER_ENTER -> {
+                    touchpadLastX = event.x
+                    touchpadLastY = event.y
                 }
-                applyMouseDelta(tX, tY)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_HOVER_EXIT -> {
+                    touchpadLastX = Float.NaN
+                    touchpadLastY = Float.NaN
+                }
             }
         }
-        return handleExternalMouseEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE -> {
+                var deltaX = 0f
+                var deltaY = 0f
+                val relX = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X)
+                val relY = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+                if (isTouchpad) {
+                    if (relX != 0f || relY != 0f) {
+                        deltaX += relX
+                        deltaY += relY
+                    } else if (!touchpadLastX.isNaN()) {
+                        deltaX += event.x - touchpadLastX
+                        deltaY += event.y - touchpadLastY
+                    }
+                    touchpadLastX = event.x
+                    touchpadLastY = event.y
+                } else {
+                    deltaX += if (relX != 0f) relX else event.x
+                    deltaY += if (relY != 0f) relY else event.y
+                }
+                for (i in 0 until event.historySize) {
+                    deltaX += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_X, i)
+                    deltaY += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, i)
+                }
+                applyMouseDelta(deltaX, deltaY)
+                return true
+            }
+            MotionEvent.ACTION_SCROLL -> {
+                val hScroll = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                org.lwjgl.glfw.CallbackBridge.sendScroll(hScroll.toDouble(), vScroll.toDouble())
+                return true
+            }
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_BUTTON_PRESS -> {
+                if (isTouchpad) {
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        touchpadLeftPressed = true
+                    }
+                    val button = if (event.actionButton != 0) event.actionButton else MotionEvent.BUTTON_PRIMARY
+                    dispatchMouseButton(button, true)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                if (isTouchpad) {
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        touchpadLeftPressed = false
+                    }
+                    val button = if (event.actionButton != 0) event.actionButton else MotionEvent.BUTTON_PRIMARY
+                    dispatchMouseButton(button, false)
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                if (!isTouchpad) physicalButtons.reset()
+                return !isTouchpad
+            }
+        }
+        return false
     }
 
     /**
@@ -385,8 +461,8 @@ class GameInputHandler(
                 targetY.coerceIn(0f, screenHeight.toFloat())
             )
         } else {
-            val scale = bridgeProvider()?.getScaleFactor()?.toFloat() ?: 1f
-            org.lwjgl.glfw.CallbackBridge.sendCursorDelta(dx * scale, dy * scale)
+            // 抓取态相对增量按屏幕位移口径下发（对齐 ZL2 onCapturedMove：仅乘灵敏度，不乘窗口缩放）
+            org.lwjgl.glfw.CallbackBridge.sendCursorDelta(dx, dy)
             pointerX += dx
             pointerY += dy
         }
@@ -579,8 +655,8 @@ class GameInputHandler(
                 // 若这里按「按下时坐标 + 手指位移」下发绝对坐标，会把陀螺仪位移覆盖掉 → 视角乱跳。
                 org.lwjgl.glfw.CallbackBridge.sendCursorDelta(moveDx, moveDy)
                 // 内部坐标同步（切回非抓取态时作为光标基准）
-                pointerX += moveDx / scale
-                pointerY += moveDy / scale
+                pointerX += moveDx
+                pointerY += moveDy
                 if (kotlin.math.abs(newDownX - downX) > TAP_MAX_DIST
                     || kotlin.math.abs(newDownY - downY) > TAP_MAX_DIST
                 ) {
@@ -775,6 +851,7 @@ class GameInputHandler(
      * 释放已下发的鼠标按键，避免游戏残留长按/右击状态。
      */
     fun cancelGesture() {
+        physicalButtons.reset()
         handler.removeCallbacks(holdRunnable)
         handler.removeCallbacks(clickDownRunnable)
         handler.removeCallbacks(clickUpRunnable)
@@ -878,5 +955,49 @@ class GameInputHandler(
             KeyEvent.KEYCODE_GRAVE -> LwjglGlfwKeycode.GLFW_KEY_GRAVE_ACCENT
             else -> LwjglGlfwKeycode.GLFW_KEY_UNKNOWN
         }
+    }
+}
+
+
+/** 捕获实体鼠标的按键状态（对齐 ZL2 CapturedMouseButtons）：兼容未设置 actionButton 的 DOWN/UP 事件 */
+internal class CapturedMouseButtons(private val onMouseButton: (Int, Boolean) -> Unit) {
+    private var heldButtons = 0
+
+    fun onEvent(action: Int, actionButton: Int, buttonState: Int) {
+        if (action == MotionEvent.ACTION_CANCEL) {
+            reset()
+            return
+        }
+        val buttons = when (action) {
+            MotionEvent.ACTION_BUTTON_PRESS -> buttonState or actionButton
+            MotionEvent.ACTION_BUTTON_RELEASE -> buttonState and actionButton.inv()
+            else -> buttonState
+        }
+        update(buttons and SUPPORTED_BUTTONS)
+    }
+
+    fun reset() {
+        update(0)
+    }
+
+    private fun update(buttons: Int) {
+        val changed = heldButtons xor buttons
+        heldButtons = buttons
+        fun dispatchButton(button: Int) {
+            if (changed and button != 0) {
+                onMouseButton(button, buttons and button != 0)
+            }
+        }
+        dispatchButton(MotionEvent.BUTTON_PRIMARY)
+        dispatchButton(MotionEvent.BUTTON_SECONDARY)
+        dispatchButton(MotionEvent.BUTTON_TERTIARY)
+        dispatchButton(MotionEvent.BUTTON_BACK)
+        dispatchButton(MotionEvent.BUTTON_FORWARD)
+    }
+
+    companion object {
+        private const val SUPPORTED_BUTTONS = MotionEvent.BUTTON_PRIMARY or
+            MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_TERTIARY or
+            MotionEvent.BUTTON_BACK or MotionEvent.BUTTON_FORWARD
     }
 }

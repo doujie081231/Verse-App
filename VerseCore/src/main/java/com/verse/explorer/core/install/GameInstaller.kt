@@ -1234,7 +1234,7 @@ class GameInstaller(private val context: Context) {
         onProgress: ((Float) -> Unit)? = null
     ) {
         val libsArray = versionJson.get("libraries")?.asJsonArray ?: return
-        var downloadedCount = 0
+        val downloadedCount = AtomicInteger(0)
 
         val missingLibs = mutableListOf<Pair<String, JsonObject>>()
 
@@ -1259,25 +1259,36 @@ class GameInstaller(private val context: Context) {
 
         if (missingLibs.isEmpty()) return
 
-        for ((index, pair) in missingLibs.withIndex()) {
-            val (url, artifact) = pair
-            val path = artifact.get("path")?.asString ?: continue
-            val sha1 = artifact.get("sha1")?.asString
-            val targetFile = File(librariesDir, path)
-
-            try {
-                val result = smartClient.download(
-                    originalUrl = url,
-                    targetFile = targetFile,
-                    expectedSha1 = sha1,
-                    isCancelled = { cancelled }
-                )
-                if (result.isSuccess) downloadedCount++
-            } catch (e: Exception) {
-                Log.w("GameInstaller", "Failed library: $path")
+        // 对齐 ZL2 的批量并发下载：小文件逐个串行会被每个文件的握手/重试拖慢到数分钟，
+        // 这里按文件级信号量并发（至多 64 个在途），进度按完成数量回调。
+        val done = AtomicInteger(0)
+        val total = missingLibs.size
+        val semaphore = Semaphore(64)
+        coroutineScope {
+            for ((url, artifact) in missingLibs) {
+                launch(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val path = artifact.get("path")?.asString
+                        if (path != null) {
+                            val sha1 = artifact.get("sha1")?.asString
+                            val targetFile = File(librariesDir, path)
+                            try {
+                                val result = smartClient.download(
+                                    originalUrl = url,
+                                    targetFile = targetFile,
+                                    expectedSha1 = sha1,
+                                    isCancelled = { cancelled }
+                                )
+                                if (result.isSuccess) downloadedCount.incrementAndGet()
+                            } catch (e: Exception) {
+                                Log.w("GameInstaller", "Failed library: $path")
+                            }
+                        }
+                        val finished = done.incrementAndGet()
+                        onProgress?.invoke(finished.toFloat() / total)
+                    }
+                }
             }
-
-            onProgress?.invoke((index + 1).toFloat() / missingLibs.size)
         }
     }
 

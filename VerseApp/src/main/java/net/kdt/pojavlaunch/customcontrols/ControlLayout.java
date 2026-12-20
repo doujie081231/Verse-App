@@ -101,6 +101,9 @@ public class ControlLayout extends FrameLayout implements GrabListener {
 	}
 
 	public void loadLayout(CustomControls controlLayout) {
+		// 重载布局前先断开旧编辑会话：否则属性对话框仍持有已被移除的旧按钮，
+		// 后续修改写到已脱离布局的对象上，保存时修改就「消失」。
+		clearEditingState();
 		boolean sanitizedModified = false;
 		if(controlLayout != null) {
 			// 任何来源（v8 / ZL2 转换 / 仓库布局）都可能缺列表字段：默认布局 JSON 里
@@ -828,8 +831,9 @@ public class ControlLayout extends FrameLayout implements GrabListener {
     public void onViewRemoved(View child) {
         super.onViewRemoved(child);
         if(child instanceof ControlInterface && mControlDialog != null){
-			mControlDialog.disappearColor();
-            mControlDialog.disappear(false);
+            if (child == mControlDialog.getCurrentlyEditedButton()) {
+                clearEditingState();
+            }
         }
     }
 
@@ -997,18 +1001,22 @@ public class ControlLayout extends FrameLayout implements GrabListener {
 		return true;
 	}
 
+	private void clearEditingState() {
+		if (mControlDialog != null) {
+			mControlDialog.clearCurrentlyEditedButton();
+			mControlDialog.disappearColor();
+			mControlDialog.disappear(false);
+		}
+		if (mActionRow != null) mActionRow.setFollowedButton(null);
+		if (mHandleView != null) mHandleView.hide();
+	}
+
 	public void removeEditWindow() {
 		InputMethodManager imm = (InputMethodManager) getContext().getSystemService(INPUT_METHOD_SERVICE);
 
 		// When the input window cannot be hidden, it returns false
 		imm.hideSoftInputFromWindow(getWindowToken(), 0);
-		if(mControlDialog != null) {
-			mControlDialog.disappearColor();
-			mControlDialog.disappear(true);
-		}
-
-		if(mActionRow != null) mActionRow.setFollowedButton(null);
-		if(mHandleView != null) mHandleView.hide();
+		clearEditingState();
 	}
 
 	public void save(String path){

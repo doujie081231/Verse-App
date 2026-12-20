@@ -190,13 +190,12 @@ class OptionsInjector(private val activity: Context) {
             // 渲染器支持上限校验：超出上限的渲染器跑新版本会在初始化阶段直接崩，
             // 日志里先标出来，便于对照崩溃报告判断（不阻断启动，用户可换渲染器）
             val maxVer = rendererConfig?.maxMcVersion
+            val shownMax = rendererConfig?.displayMaxMcVersion?.takeIf { it.isNotBlank() } ?: maxVer
             if (!maxVer.isNullOrBlank() && resolvedMc.isNotBlank() &&
-                com.tungsten.fclcore.util.versioning.GameVersionNumber.compare(
-                    com.verse.explorer.app.device.normalizeMcVersion(resolvedMc), maxVer
-                ) > 0
+                com.tungsten.fclcore.util.versioning.GameVersionNumber.compare(resolvedMc, maxVer) > 0
             ) {
                 VerseLogger.warn(
-                    "渲染器 $renderer 最高支持 MC $maxVer，当前版本 ${resolvedMc}（实例 ${version.id}）超出上限，可能出现图形初始化崩溃",
+                    "渲染器 $renderer 最高支持 MC $shownMax（判定上限 $maxVer），当前版本 ${resolvedMc}（实例 ${version.id}）超出上限，可能出现图形初始化崩溃",
                     TAG
                 )
             }

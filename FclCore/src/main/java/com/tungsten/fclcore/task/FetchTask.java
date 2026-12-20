@@ -50,6 +50,61 @@ public abstract class FetchTask<T> extends Task<T> {
     protected boolean caching;
     protected CacheRepository repository = CacheRepository.getInstance();
 
+    /** 源不可达标记有效期，对齐 ZL2 Fetcher.UNREACHABLE_TTL_MILLIS = 300000ms */
+    private static final long UNREACHABLE_TTL_MILLIS = 300_000L;
+
+    /**
+     * 记录连不通的源（protocol://host:port），避免每个文件都先吃一次连接超时。
+     * 对齐 ZL2 Fetcher.unreachableSources：连接层失败（连不上/域名解析失败）重试同一源没有意义，
+     * 标记后其他文件把该源排到最后（官方源兜底优先），过期后重新尝试。
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> UNREACHABLE_SOURCES =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String originOf(String url) {
+        try {
+            URL parsed = new URL(url);
+            return parsed.getProtocol() + "://" + parsed.getHost() + ":" + parsed.getPort();
+        } catch (Exception e) {
+            return url;
+        }
+    }
+
+    private static boolean isUnreachableSource(String url) {
+        String origin = originOf(url);
+        Long markedAt = UNREACHABLE_SOURCES.get(origin);
+        if (markedAt == null) return false;
+        if (System.currentTimeMillis() - markedAt > UNREACHABLE_TTL_MILLIS) {
+            UNREACHABLE_SOURCES.remove(origin);
+            return false;
+        }
+        return true;
+    }
+
+    private static void markUnreachableSource(String url) {
+        UNREACHABLE_SOURCES.put(originOf(url), System.currentTimeMillis());
+    }
+
+    /** 连接层失败（连不上、域名解析不了），重试同一源没有意义（对齐 ZL2 Fetcher.isUnreachable） */
+    private static boolean isUnreachableFailure(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof java.net.ConnectException
+                    || current instanceof java.net.UnknownHostException
+                    || current instanceof java.net.NoRouteToHostException) {
+                return true;
+            }
+            if (current instanceof java.net.SocketTimeoutException) {
+                String msg = current.getMessage();
+                if (msg != null && msg.toLowerCase(java.util.Locale.ROOT).contains("connect")) return true;
+            }
+            Throwable cause = current.getCause();
+            if (cause == current) break;
+            current = cause;
+        }
+        return false;
+    }
+
     public FetchTask(List<URL> urls, int retry) {
         Objects.requireNonNull(urls);
 
@@ -262,7 +317,10 @@ public abstract class FetchTask<T> extends Task<T> {
         }
 
         int repeat = 0;
-        download: for (URL url : urls) {
+        // 已知连不通的源排到最后，避免每个文件都先等一次连接超时（对齐 ZL2 Fetcher.downloadFile）
+        List<URL> candidates = new ArrayList<>(urls);
+        candidates.sort(java.util.Comparator.comparingInt(u -> isUnreachableSource(u.toString()) ? 1 : 0));
+        download: for (URL url : candidates) {
             // 单个候选源的跨尝试状态（对齐 ZL2 Fetcher.CandidateState）：
             // 落盘上下文与续传资格在重试间延续；写盘损坏/服务端不支持续传则丢弃重来。
             Sink sink = null;
@@ -415,6 +473,7 @@ public abstract class FetchTask<T> extends Task<T> {
                         sink = null;
                         resume = null;
                         counted = 0;
+                        UNREACHABLE_SOURCES.remove(originOf(url.toString()));
                         return;
                     } catch (FileNotFoundException ex) {
                         failedURL = url;
@@ -430,6 +489,15 @@ public abstract class FetchTask<T> extends Task<T> {
                         failedURL = url;
                         exception = ex;
                         Logging.LOG.log(Level.WARNING, "Failed to download " + url + ", repeat times: " + (++repeat) + ((redirects == null || redirects.isEmpty()) ? "" : ", redirects: " + redirects), ex);
+                        if (isUnreachableFailure(ex)) {
+                            // 连接层失败：不重试同一源（5×10s 连接超时会拖掉几分钟），标记不可达直接换源（ZL2）
+                            markUnreachableSource(url.toString());
+                            discardSinkQuietly(sink);
+                            sink = null;
+                            resume = null;
+                            counted = 0;
+                            break;
+                        }
                         if (sink != null) {
                             // 提交失败/写盘损坏/该任务不支持续传：上下文作废重来；
                             // 其余中断保留已有分段，下次尝试带 Range 续传。
@@ -560,11 +628,11 @@ public abstract class FetchTask<T> extends Task<T> {
     }
 
     /**
-     * 同时下载的文件数。与 FCL 原版一致（核心数 × 4，上限 64），ZL2 的 runBatchDownloads
-     * 也是 64 路并发：小文件阶段的瓶颈是每文件的跳转 + TLS 握手，连接太少反而更慢。
+     * 同时下载的文件数，对齐 ZL2 BatchDownloader.DEFAULT_MAX_CONNECTIONS = 64：
+     * 小文件阶段的瓶颈是每文件的跳转 + TLS 握手，连接太少反而更慢。
      * 之前压到 8 并没有改善吞吐，说明慢的原因不在并发数（是事件汇报把 UI 线程压住了）。
      */
-    public static int DEFAULT_CONCURRENCY = Math.min(Runtime.getRuntime().availableProcessors() * 4, 64);
+    public static int DEFAULT_CONCURRENCY = 64;
     private static int downloadExecutorConcurrency = DEFAULT_CONCURRENCY;
     private static volatile ThreadPoolExecutor DOWNLOAD_EXECUTOR;
 

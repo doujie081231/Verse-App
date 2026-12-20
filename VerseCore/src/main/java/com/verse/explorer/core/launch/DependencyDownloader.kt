@@ -11,6 +11,7 @@ import com.verse.explorer.core.util.HashUtils
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -19,6 +20,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
 
 data class RepairProgress(
@@ -441,49 +443,62 @@ class DependencyDownloader(private val context: Context) {
 
             if (missingLibs.isEmpty()) return@withContext true
 
-            var failedCount = 0
-            for ((index, triple) in missingLibs.withIndex()) {
-                val (originalUrl, path, sha1) = triple
-                val libFile = File(librariesDir, path)
-
-                var downloadUrl = GameConfig.replaceWithMirror(originalUrl)
-
-                try {
-                    downloadFileWithRetry(downloadUrl, libFile, sha1.ifEmpty { null }, 3) { progress, _ ->
-                        val libProgress = (index.toFloat() + progress) / missingLibs.size
-                        val mappedProgress = progressMapper(libProgress)
-                        onProgress(RepairProgress(
-                            RepairStage.DOWNLOADING_LIBRARIES,
-                            "下载库文件 (${index + 1}/${missingLibs.size}): ${libFile.name}",
-                            mappedProgress,
-                            libFile.name,
-                            missingLibs.size,
-                            index + 1
-                        ))
-                    }
-                } catch (e: Exception) {
-                    println("[DependencyDownloader] Mirror failed for $path, trying original URL")
-                    try {
-                        downloadFileWithRetry(originalUrl, libFile, sha1.ifEmpty { null }, 2) { progress, _ ->
-                            val libProgress = (index.toFloat() + progress) / missingLibs.size
-                            val mappedProgress = progressMapper(libProgress)
+            val failedCount = AtomicInteger(0)
+            val completed = AtomicInteger(0)
+            val total = missingLibs.size
+            val semaphore = Semaphore(64)
+            coroutineScope {
+                for ((originalUrl, path, sha1) in missingLibs) {
+                    launch(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val libFile = File(librariesDir, path)
+                            val downloadUrl = GameConfig.replaceWithMirror(originalUrl)
+                            try {
+                                downloadFileWithRetry(downloadUrl, libFile, sha1.ifEmpty { null }, 3) { progress, _ ->
+                                    val libProgress = (completed.get() + progress) / total
+                                    onProgress(RepairProgress(
+                                        RepairStage.DOWNLOADING_LIBRARIES,
+                                        "下载库文件 (${completed.get().coerceAtMost(total)}/$total): ${libFile.name}",
+                                        progressMapper(libProgress),
+                                        libFile.name,
+                                        total,
+                                        completed.get()
+                                    ))
+                                }
+                            } catch (e: Exception) {
+                                println("[DependencyDownloader] Mirror failed for $path, trying original URL")
+                                try {
+                                    downloadFileWithRetry(originalUrl, libFile, sha1.ifEmpty { null }, 2) { progress, _ ->
+                                        val libProgress = (completed.get() + progress) / total
+                                        onProgress(RepairProgress(
+                                            RepairStage.DOWNLOADING_LIBRARIES,
+                                            "下载库文件 (${completed.get().coerceAtMost(total)}/$total): ${libFile.name}",
+                                            progressMapper(libProgress),
+                                            libFile.name,
+                                            total,
+                                            completed.get()
+                                        ))
+                                    }
+                                } catch (e2: Exception) {
+                                    println("[DependencyDownloader] Failed to download library $path: ${e2.message}")
+                                    failedCount.incrementAndGet()
+                                }
+                            }
+                            val done = completed.incrementAndGet()
                             onProgress(RepairProgress(
                                 RepairStage.DOWNLOADING_LIBRARIES,
-                                "下载库文件 (${index + 1}/${missingLibs.size}): ${libFile.name}",
-                                mappedProgress,
+                                "下载库文件 ($done/$total)",
+                                progressMapper(done.toFloat() / total),
                                 libFile.name,
-                                missingLibs.size,
-                                index + 1
+                                total,
+                                done
                             ))
                         }
-                    } catch (e2: Exception) {
-                        println("[DependencyDownloader] Failed to download library $path: ${e2.message}")
-                        failedCount++
                     }
                 }
             }
 
-            failedCount == 0
+            failedCount.get() == 0
         } catch (e: Exception) {
             false
         }
@@ -620,49 +635,67 @@ class DependencyDownloader(private val context: Context) {
 
             println("[DependencyDownloader] Downloading ${missingNatives.size} native classifier JARs for $nativeKey")
 
-            var successCount = 0
-            for ((index, triple) in missingNatives.withIndex()) {
-                val (originalUrl, path, sha1) = triple
-                val nativeFile = File(librariesDir, path)
-
-                val downloadUrl = GameConfig.replaceWithMirror(originalUrl)
-                try {
-                    downloadFileWithRetry(downloadUrl, nativeFile, sha1.ifEmpty { null }, 2) { progress, _ ->
-                        val natProgress = (index.toFloat() + progress) / missingNatives.size
-                        val mappedProgress = progressMapper(natProgress)
-                        onProgress(RepairProgress(
-                            RepairStage.DOWNLOADING_LIBRARIES,
-                            "下载原生库 (${index + 1}/${missingNatives.size}): ${nativeFile.name}",
-                            mappedProgress,
-                            nativeFile.name,
-                            missingNatives.size,
-                            index + 1
-                        ))
-                    }
-                    successCount++
-                } catch (e: Exception) {
-                    println("[DependencyDownloader] Native classifier failed: $path, trying original")
-                    try {
-                        downloadFileWithRetry(originalUrl, nativeFile, sha1.ifEmpty { null }, 2) { progress, _ ->
-                            val natProgress = (index.toFloat() + progress) / missingNatives.size
+            // 对齐 ZL2 批量下载：文件级信号量并发（至多 64 个在途），串行下载几十个原生库每个都要等一轮握手/重试
+            val successCount = AtomicInteger(0)
+            val natSemaphore = Semaphore(64)
+            val completed = AtomicInteger(0)
+            coroutineScope {
+                for ((index, triple) in missingNatives.withIndex()) {
+                    launch(Dispatchers.IO) {
+                        natSemaphore.withPermit {
+                            val (originalUrl, path, sha1) = triple
+                            val nativeFile = File(librariesDir, path)
+                            val downloadUrl = GameConfig.replaceWithMirror(originalUrl)
+                            try {
+                                downloadFileWithRetry(downloadUrl, nativeFile, sha1.ifEmpty { null }, 2) { progress, _ ->
+                                    val done = completed.get()
+                                    val natProgress = (done.toFloat() + progress) / missingNatives.size
+                                    onProgress(RepairProgress(
+                                        RepairStage.DOWNLOADING_LIBRARIES,
+                                        "下载原生库 (${done + 1}/${missingNatives.size}): ${nativeFile.name}",
+                                        progressMapper(natProgress),
+                                        nativeFile.name,
+                                        missingNatives.size,
+                                        done + 1
+                                    ))
+                                }
+                                successCount.incrementAndGet()
+                            } catch (e: Exception) {
+                                println("[DependencyDownloader] Native classifier failed: $path, trying original")
+                                try {
+                                    downloadFileWithRetry(originalUrl, nativeFile, sha1.ifEmpty { null }, 2) { progress, _ ->
+                                        val done = completed.get()
+                                        val natProgress = (done.toFloat() + progress) / missingNatives.size
+                                        onProgress(RepairProgress(
+                                            RepairStage.DOWNLOADING_LIBRARIES,
+                                            "下载原生库 (${done + 1}/${missingNatives.size}): ${nativeFile.name}",
+                                            progressMapper(natProgress),
+                                            nativeFile.name,
+                                            missingNatives.size,
+                                            done + 1
+                                        ))
+                                    }
+                                    successCount.incrementAndGet()
+                                } catch (e2: Exception) {
+                                    println("[DependencyDownloader] Failed to download native $path: ${e2.message}")
+                                }
+                            }
+                            val finished = completed.incrementAndGet()
                             onProgress(RepairProgress(
                                 RepairStage.DOWNLOADING_LIBRARIES,
-                                "下载原生库 (${index + 1}/${missingNatives.size}): ${nativeFile.name}",
-                                progressMapper(natProgress),
+                                "下载原生库 ($finished/${missingNatives.size})",
+                                progressMapper(finished.toFloat() / missingNatives.size),
                                 nativeFile.name,
                                 missingNatives.size,
-                                index + 1
+                                finished
                             ))
                         }
-                        successCount++
-                    } catch (e2: Exception) {
-                        println("[DependencyDownloader] Failed to download native $path: ${e2.message}")
                     }
                 }
             }
 
-            println("[DependencyDownloader] Native classifiers: $successCount/${missingNatives.size} downloaded successfully")
-            successCount > 0
+            println("[DependencyDownloader] Native classifiers: ${successCount.get()}/${missingNatives.size} downloaded successfully")
+            successCount.get() > 0
         } catch (e: Exception) {
             println("[DependencyDownloader] Error downloading native classifiers: ${e.message}")
             false

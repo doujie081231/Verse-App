@@ -165,7 +165,7 @@ object CrashSuggest {
                         (if (detail.isNotBlank()) "（$detail）" else "") + "，游戏在初始化渲染器时崩溃。\n" +
                         "这不是图形后端（OpenGL / Vulkan）选错的问题——当前渲染器本身只实现到 OpenGL 3.1/2.1，" +
                         "较新的游戏版本需要 GL 3.3 的接口，切后端也无法解决。\n" +
-                        "Krypton Wrapper（NGGL4ES）、Holy-GL4ES 这类渲染器最高只支持 MC 26.2，" +
+                        "Krypton Wrapper（NGGL4ES）等渲染器最高支持到 MC 26.2 展示口径（判定上限 26.3-snapshot-3），" +
                         "请到 设置 → 渲染器 换成 MobileGlues，或安装更新的渲染器插件后再启动该版本。"
                 }
                 CrashReason.NativeLinkError -> {

@@ -191,6 +191,72 @@ public class EditControlSideDialog extends SideDialogView {
         mHeightEditText.setHint(mSizeInPercent ? "高 %" : "高 px");
     }
 
+    /** 通知所属布局：用户改了属性，退出/保存前需要走保存确认 */
+    private void markModified() {
+        if (mParent instanceof net.kdt.pojavlaunch.customcontrols.ControlLayout) {
+            ((net.kdt.pojavlaunch.customcontrols.ControlLayout) mParent).setModified(true);
+        }
+    }
+
+    /** 把适配器下标换算成键码；越界返回 null */
+    private Integer keycodeAtAdapterIndex(int adapterIndex) {
+        if (mSpecialArray == null || mAdapter == null) return null;
+        if (adapterIndex < 0 || adapterIndex >= mAdapter.getCount()) return null;
+        if (adapterIndex < mSpecialArray.size()) {
+            return adapterIndex - mSpecialArray.size();
+        }
+        int keyIndex = adapterIndex - mSpecialArray.size();
+        try {
+            return (int) EfficientAndroidLWJGLKeycode.getValueByIndex(keyIndex);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private int adapterIndexForKeycode(int keycode) {
+        if (mSpecialArray == null) return 0;
+        int index;
+        if (keycode < 0) {
+            index = keycode + mSpecialArray.size();
+        } else {
+            int keyIndex = EfficientAndroidLWJGLKeycode.getIndexByValue(keycode);
+            index = keyIndex < 0 ? 0 : keyIndex + mSpecialArray.size();
+        }
+        if (mAdapter != null && mAdapter.getCount() > 0) {
+            index = Math.max(0, Math.min(index, mAdapter.getCount() - 1));
+        }
+        return Math.max(0, index);
+    }
+
+    /** 同步键值栏文本；loadValues 与选择回调共用 */
+    private void refreshKeycodeTextview(int slot) {
+        if (slot < 0 || slot >= mKeycodeSpinners.length || mAdapter == null) return;
+        int position = mKeycodeSpinners[slot].getSelectedItemPosition();
+        if (position < 0 || position >= mAdapter.getCount()) return;
+        Object item = mAdapter.getItem(position);
+        if (item instanceof String) {
+            mKeycodeTextviews[slot].setText((String) item);
+        }
+    }
+
+    /**
+     * 把某个键位槽设为适配器下标对应的键：同时写回属性、同步下拉与键值栏文本。
+     * KeyPicker 回调与下拉选择都走这里，不再依赖 AdapterView 延迟的 onItemSelected
+     * （同位置选中时它不会再回调，键值栏也不会刷新）。
+     */
+    private void applyKeycodeSelection(int slot, int adapterIndex) {
+        if (mCurrentlyEditedButton == null) return;
+        ControlData props = mCurrentlyEditedButton.getProperties();
+        if (props == null || props.keycodes == null || slot < 0 || slot >= props.keycodes.length) return;
+        Integer keycode = keycodeAtAdapterIndex(adapterIndex);
+        if (keycode == null) return;
+        boolean changed = props.keycodes[slot] != keycode;
+        props.keycodes[slot] = keycode;
+        mKeycodeSpinners[slot].setSelection(adapterIndex);
+        refreshKeycodeTextview(slot);
+        if (changed) markModified();
+    }
+
     public void loadValues(ControlData data) {
         setDefaultVisibilitySetting();
         mOrientationTextView.setVisibility(GONE);
@@ -219,12 +285,10 @@ public class EditControlSideDialog extends SideDialogView {
         mDisplayInGameCheckbox.setChecked(data.displayInGame);
         mDisplayInMenuCheckbox.setChecked(data.displayInMenu);
 
-        for (int i = 0; i < data.keycodes.length; i++) {
-            if (data.keycodes[i] < 0) {
-                setSpinnerSelectionSafe(mKeycodeSpinners[i], data.keycodes[i] + mSpecialArray.size());
-            } else {
-                setSpinnerSelectionSafe(mKeycodeSpinners[i], EfficientAndroidLWJGLKeycode.getIndexByValue(data.keycodes[i]) + mSpecialArray.size());
-            }
+        for (int i = 0; i < data.keycodes.length && i < mKeycodeSpinners.length; i++) {
+            int adapterIndex = adapterIndexForKeycode(data.keycodes[i]);
+            setSpinnerSelectionSafe(mKeycodeSpinners[i], adapterIndex);
+            refreshKeycodeTextview(i);
         }
     }
 
@@ -406,6 +470,7 @@ public class EditControlSideDialog extends SideDialogView {
 
             // Cheap and unoptimized, doesn't break the abstraction layer
             mCurrentlyEditedButton.setProperties(mCurrentlyEditedButton.getProperties(), false);
+            markModified();
         });
 
         mWidthEditText.addTextChangedListener((SimpleTextWatcher) s -> {
@@ -419,6 +484,7 @@ public class EditControlSideDialog extends SideDialogView {
                      mCurrentlyEditedButton.getProperties().setHeight(width);
                 }
                 mCurrentlyEditedButton.updateProperties();
+                markModified();
             }
         });
 
@@ -433,6 +499,7 @@ public class EditControlSideDialog extends SideDialogView {
                     mCurrentlyEditedButton.getProperties().setWidth(height);
                 }
                 mCurrentlyEditedButton.updateProperties();
+                markModified();
             }
         });
 
@@ -492,27 +559,11 @@ public class EditControlSideDialog extends SideDialogView {
                             mSpecialArray.size(),
                             mSpecialArray,
                             mKeycodeSpinners[finalI].getSelectedItemPosition(),
-                            index -> mKeycodeSpinners[finalI].setSelection(index)));
+                            index -> applyKeycodeSelection(finalI, index)));
             // 长按仍保留原下拉：输入法键、媒体键等冷门键在这里还能选到
             mKeycodeTextviews[i].setOnLongClickListener(v -> {
                 mKeycodeSpinners[finalI].performClick();
                 return true;
-            });
-
-            mKeycodeSpinners[i].setOnItemSelectedListener((SimpleItemSelectedListener) (parent, view, position, id) -> {
-                // Side note, spinner listeners are fired later than all the other ones.
-                // Meaning the internalChanges bool is useless here.
-                // AdapterView fires onItemSelected once on attach even for hidden spinners;
-                // single-key buttons only own keycodes[0], so guard against out-of-bounds writes.
-                if (mCurrentlyEditedButton == null || finalI >= mCurrentlyEditedButton.getProperties().keycodes.length) {
-                    return;
-                }
-                if (position < mSpecialArray.size()) {
-                    mCurrentlyEditedButton.getProperties().keycodes[finalI] = mKeycodeSpinners[finalI].getSelectedItemPosition() - mSpecialArray.size();
-                } else {
-                    mCurrentlyEditedButton.getProperties().keycodes[finalI] = EfficientAndroidLWJGLKeycode.getValueByIndex(mKeycodeSpinners[finalI].getSelectedItemPosition() - mSpecialArray.size());
-                }
-                mKeycodeTextviews[finalI].setText((String) mKeycodeSpinners[finalI].getSelectedItem());
             });
         }
 
@@ -522,8 +573,12 @@ public class EditControlSideDialog extends SideDialogView {
             // Meaning the internalChanges bool is useless here.
 
             if (mCurrentlyEditedButton instanceof ControlDrawer) {
-                ((ControlDrawer) mCurrentlyEditedButton).drawerData.orientation = ControlDrawerData.intToOrientation(mOrientationSpinner.getSelectedItemPosition());
-                ((ControlDrawer) mCurrentlyEditedButton).syncButtons();
+                ControlDrawerData.Orientation orientation = ControlDrawerData.intToOrientation(mOrientationSpinner.getSelectedItemPosition());
+                if (((ControlDrawer) mCurrentlyEditedButton).drawerData.orientation != orientation) {
+                    ((ControlDrawer) mCurrentlyEditedButton).drawerData.orientation = orientation;
+                    ((ControlDrawer) mCurrentlyEditedButton).syncButtons();
+                    markModified();
+                }
             }
         });
 
@@ -570,7 +625,40 @@ public class EditControlSideDialog extends SideDialogView {
         if (mCurrentlyEditedButton != null)
             mCurrentlyEditedButton.getControlView().removeOnLayoutChangeListener(mLayoutChangedListener);
         mCurrentlyEditedButton = button;
-        mCurrentlyEditedButton.getControlView().addOnLayoutChangeListener(mLayoutChangedListener);
+        if (button == null) {
+            unbindKeycodeSpinnerListeners();
+            return;
+        }
+        button.getControlView().addOnLayoutChangeListener(mLayoutChangedListener);
+
+        // 每个下拉监听都绑定到当前按钮对象：AdapterView 的 onItemSelected 会晚于
+        // loadValues 异步派发，若回调时读取「当前编辑对象」会把上一个按钮/程序的
+        // 选中位置写到新选中的按钮上（修改键位后保存错乱/丢失）。
+        final ControlInterface target = button;
+        for (int i = 0; i < mKeycodeSpinners.length; ++i) {
+            final int slot = i;
+            mKeycodeSpinners[i].setOnItemSelectedListener((SimpleItemSelectedListener) (parent, view, position, id) -> {
+                if (mCurrentlyEditedButton != target) return;
+                if (position != mKeycodeSpinners[slot].getSelectedItemPosition()) return;
+                if (target.getProperties() == null || target.getProperties().keycodes == null ||
+                        slot >= target.getProperties().keycodes.length) {
+                    return;
+                }
+                // 程序同步选择与用户改选都会走到这里；只在键码确实变化时标记修改
+                applyKeycodeSelection(slot, position);
+            });
+        }
+    }
+
+    /** 布局重载/关闭编辑窗口时断开对已移除控件的引用，避免继续写入旧对象 */
+    public void clearCurrentlyEditedButton() {
+        setCurrentlyEditedButton(null);
+    }
+
+    private void unbindKeycodeSpinnerListeners() {
+        for (Spinner spinner : mKeycodeSpinners) {
+            if (spinner != null) spinner.setOnItemSelectedListener(null);
+        }
     }
 
     /** 编辑器「控件组」面板用：当前选中的控件（没选中时为 null） */

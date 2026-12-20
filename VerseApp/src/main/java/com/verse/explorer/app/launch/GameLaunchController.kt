@@ -21,6 +21,7 @@ import com.verse.explorer.core.java.JavaRuntimeManager
 import com.verse.explorer.core.java.JavaVersion
 import com.verse.explorer.core.version.VersionManager
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +68,13 @@ sealed interface VulkanGateDialogState {
 /** 用户对 Vulkan 对话框的选择 */
 enum class VulkanGateDecision { IGNORE, DETECT, CONTINUE, CANCEL }
 
+/** 渲染器超出最高支持版本时的确认对话框（对齐 ZL2 的 UnsupportedRenderer 弹窗） */
+data class RendererLimitDialogState(
+    val rendererName: String,
+    val version: String,
+    val displayMax: String
+)
+
 class GameLaunchController(private val context: Context) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val settingsRepo = SettingsRepository
@@ -87,6 +95,22 @@ class GameLaunchController(private val context: Context) {
     val vulkanGateDialog: StateFlow<VulkanGateDialogState?> = _vulkanGateDialog.asStateFlow()
 
     private var vulkanDecision: CompletableDeferred<VulkanGateDecision>? = null
+
+    private val _rendererLimitDialog = MutableStateFlow<RendererLimitDialogState?>(null)
+    /** 渲染器超出支持上限时挂起等待用户确认的弹窗；非空时 UI 应展示 */
+    val rendererLimitDialog: StateFlow<RendererLimitDialogState?> = _rendererLimitDialog.asStateFlow()
+
+    private var rendererLimitDecision: CompletableDeferred<Boolean>? = null
+
+    /** UI：无视风险继续启动 */
+    fun rendererLimitContinue() {
+        rendererLimitDecision?.complete(true)
+    }
+
+    /** UI：取消启动 */
+    fun rendererLimitCancel() {
+        rendererLimitDecision?.complete(false)
+    }
 
     /** UI：忽略检测，直接启动 */
     fun vulkanGateIgnore() {
@@ -175,45 +199,50 @@ class GameLaunchController(private val context: Context) {
                     )
                     VerseLogger.info("启动前补全库文件: ${libIssues.size} 个", "LaunchController")
                     val client = com.verse.explorer.core.download.SmartDownloadClient(context)
-                    val failed = mutableListOf<String>()
+                    val failed = java.util.concurrent.ConcurrentLinkedQueue<String>()
+                    val completed = java.util.concurrent.atomic.AtomicInteger(0)
+                    val totalLibs = libIssues.size
                     withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        libIssues.forEachIndexed { index, item ->
-                            // 传**原始下载地址**，由 SmartDownloadClient 按「下载源」设置展开成
-                            // [BMCLAPI → BMCLAPI 备用 → 阿里云 → 原始] 的候选列表，任一成功即止。
-                            // 不能传 mirrorUrl：那只是候选之一，一旦该镜像节点不可达就再无回退源。
-                            // 三方仓库（整合包自建 maven、spongepowered、blamejared 等）根本没有
-                            // 对应镜像，旧逻辑拿拼出来的镜像地址去下，必然 404 —— 这是启动前补全
-                            // 每次都失败的原因（安装侧 DependencyDownloader 一直是「镜像失败回退原始」，
-                            // 两处口径不一致，这里对齐）。
-                            val url = item.downloadUrl.takeIf { it.isNotBlank() } ?: item.mirrorUrl
-                            val path = item.filePath
-                            if (url.isBlank() || path.isNullOrBlank()) {
-                                failed.add("${item.name}（清单里没有下载地址）")
-                                return@forEachIndexed
+                        // 对齐 ZL2 批量下载：串行补全 50+ 个小 jar 会让每个文件都等一轮
+                        // 连接/重试，整段拖到数分钟；改为文件级并发，完成后回报进度。
+                        val semaphore = kotlinx.coroutines.sync.Semaphore(64)
+                        kotlinx.coroutines.coroutineScope {
+                            libIssues.forEach { item ->
+                                launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    semaphore.withPermit {
+                                        val url = item.downloadUrl.takeIf { it.isNotBlank() } ?: item.mirrorUrl
+                                        val path = item.filePath
+                                        if (url.isBlank() || path.isNullOrBlank()) {
+                                            failed.add("${item.name}（清单里没有下载地址）")
+                                        } else {
+                                            val r = runCatching {
+                                                client.download(
+                                                    originalUrl = url,
+                                                    targetFile = java.io.File(path),
+                                                    // 空白 sha1 不能当哈希用（BMCLAPI/PCL2 清单里是 ""），
+                                                    // 否则下载完必然判校验失败、删文件、报错
+                                                    expectedSha1 = item.expectedSha1?.takeIf { it.isNotBlank() }
+                                                )
+                                            }.getOrNull()
+                                            if (r == null || r.isFailure) {
+                                                val reason = r?.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                                                    ?: if (r == null) "下载客户端异常" else "未知错误"
+                                                failed.add("${item.name}（$reason）")
+                                                VerseLogger.warn(
+                                                    "库下载失败 ${item.name}: $reason <- $url",
+                                                    "LaunchController"
+                                                )
+                                            }
+                                        }
+                                        val done = completed.incrementAndGet()
+                                        _launchState.value = LaunchState(
+                                            phase = LaunchPhase.PREPARING,
+                                            isLaunching = true,
+                                            message = "正在补全缺失的库文件 ($done/$totalLibs)..."
+                                        )
+                                    }
+                                }
                             }
-                            val r = runCatching {
-                                client.download(
-                                    originalUrl = url,
-                                    targetFile = java.io.File(path),
-                                    // 空白 sha1 不能当哈希用（BMCLAPI/PCL2 清单里是 ""），
-                                    // 否则下载完必然判校验失败、删文件、报错
-                                    expectedSha1 = item.expectedSha1?.takeIf { it.isNotBlank() }
-                                )
-                            }.getOrNull()
-                            if (r == null || r.isFailure) {
-                                val reason = r?.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
-                                    ?: if (r == null) "下载客户端异常" else "未知错误"
-                                failed.add("${item.name}（$reason）")
-                                VerseLogger.warn(
-                                    "库下载失败 ${item.name}: $reason <- $url",
-                                    "LaunchController"
-                                )
-                            }
-                            _launchState.value = LaunchState(
-                                phase = LaunchPhase.PREPARING,
-                                isLaunching = true,
-                                message = "正在补全缺失的库文件 (${index + 1}/${libIssues.size})..."
-                            )
                         }
                     }
                     if (failed.isNotEmpty()) {
@@ -664,6 +693,54 @@ class GameLaunchController(private val context: Context) {
             }
         }
 
+        // ========== 渲染器支持上限确认 ==========
+        // 对齐 ZL2：版本号超过渲染器声明的最高支持版本时先弹窗确认（可坚持使用），
+        // 避免用户在 26.3 等超出上限的版本上直接撞上着色器编译失败崩溃。
+        if (cachedVersion != null) {
+            val resolvedMc = resolveMinecraftVersionForJudgement(cachedVersion.id)
+            val vsLimit = VersionSettingsRepository(context).getVersionSettings(cachedVersion.id)
+            val selectedRenderer = if (vsLimit.usesGlobal) settingsRepo.getRenderer() else vsLimit.renderer
+            val rendererId = resolveRendererForVersion(resolvedMc, selectedRenderer)
+            val rendererConfig = RendererManager.getRendererById(context, rendererId)
+            val maxVer = rendererConfig?.maxMcVersion
+            if (rendererConfig != null && !maxVer.isNullOrBlank() && resolvedMc.isNotBlank() &&
+                com.tungsten.fclcore.util.versioning.GameVersionNumber.compare(resolvedMc, maxVer) > 0
+            ) {
+                val shownMax = rendererConfig.displayMaxMcVersion.ifBlank { maxVer }
+                stepIdx++
+                steps.add(LaunchStep("渲染器版本", "等待确认", "warning"))
+                emitState(LaunchPhase.FILE_CHECK, steps, stepIdx, "渲染器超出支持上限，等待确认")
+                val continueLaunch = awaitRendererLimitDecision(
+                    RendererLimitDialogState(
+                        rendererName = rendererConfig.displayName,
+                        version = resolvedMc,
+                        displayMax = shownMax
+                    )
+                )
+                if (!continueLaunch) {
+                    steps[stepIdx] = LaunchStep("渲染器版本", "已取消", "skip")
+                    emitState(LaunchPhase.FILE_CHECK, steps, stepIdx, "已取消启动")
+                    VerseLogger.info(
+                        "渲染器 $rendererId 超出支持上限（$shownMax），用户取消启动",
+                        "LaunchController"
+                    )
+                    _launchState.value = LaunchState(
+                        phase = LaunchPhase.IDLE,
+                        isLaunching = false,
+                        message = "已取消启动"
+                    )
+                    return null
+                }
+                steps[stepIdx] = LaunchStep("渲染器版本", "已确认继续 (超出 $shownMax)", "warning")
+                emitState(LaunchPhase.FILE_CHECK, steps, stepIdx, steps[stepIdx].status)
+                VerseLogger.warn(
+                    "渲染器 $rendererId 最高支持 MC $shownMax（判定上限 $maxVer），" +
+                        "用户确认继续启动 $resolvedMc",
+                    "LaunchController"
+                )
+            }
+        }
+
         // ========== 渲染器/模组兼容性（阻断） ==========
         // Sodium 0.6+ 走 GL 3.3 core 管线，GL4ES/Krypton 这类转译层翻不出它的 uint/UBO 着色器，
         // 进世界瞬间管线编译失败 → SIGSEGV（真机：26.2 FO + NGGL4ES，退出码 6）。
@@ -809,6 +886,19 @@ class GameLaunchController(private val context: Context) {
     private fun numericPrefix(v: String): List<Int> {
         val m = Regex("""\d+(\.\d+)*""").find(v) ?: return emptyList()
         return m.value.split(".").mapNotNull { it.toIntOrNull() }
+    }
+
+    /** 启动流程挂起，等待 UI 确认是否无视渲染器版本上限继续启动 */
+    private suspend fun awaitRendererLimitDecision(state: RendererLimitDialogState): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        rendererLimitDecision = deferred
+        _rendererLimitDialog.value = state
+        try {
+            return deferred.await()
+        } finally {
+            rendererLimitDecision = null
+            _rendererLimitDialog.value = null
+        }
     }
 
     /** 启动流程挂起，等待 UI 对 Vulkan 对话框做出选择 */

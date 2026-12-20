@@ -26,6 +26,8 @@ object RendererManager {
         val requiredLibs: List<String>,
         val minMcVersion: String = "",
         val maxMcVersion: String = "",
+        /** 展示用的最高支持版本；为空时与 maxMcVersion 相同（判定上限与展示口径可分离） */
+        val displayMaxMcVersion: String = "",
         /** 插件渲染器的 native 库目录；内置渲染器为空 */
         val nativeLibDir: String = "",
         /** 插件包名；非空表示来自渲染器插件 */
@@ -41,7 +43,8 @@ object RendererManager {
          */
         fun displayLabel(): String {
             val base = if (pluginPackage.isNotEmpty()) "$displayName（插件）" else displayName
-            return if (maxMcVersion.isNotBlank()) "$base · 最高支持 $maxMcVersion" else base
+            val shown = displayMaxMcVersion.ifBlank { maxMcVersion }
+            return if (shown.isNotBlank()) "$base · 最高支持 $shown" else base
         }
     }
 
@@ -93,9 +96,9 @@ object RendererManager {
         ),
         requiredLibs = listOf("libng_gl4es.so", "libspirv-cross-c-shared.so"),
         minMcVersion = "",
-        // Krypton Wrapper 只对外声明 GL 3.1；26.3 起需要 GL 3.3 的缓冲对齐等接口，
-        // 实测该渲染器跑 26.3 必崩（DynamicGpuDataStorageMapped 除零）
-        maxMcVersion = "26.2"
+        // 判定上限与展示口径分离：最高支持到 26.3-snapshot-3，界面展示 26.2。
+        maxMcVersion = "26.3-snapshot-3",
+        displayMaxMcVersion = "26.2"
     )
 
     val ZINK = RendererConfig(
@@ -121,7 +124,8 @@ object RendererManager {
         ),
         requiredLibs = listOf("libglxshim.so", "libEGL_mesa.so", "libcutils.so", "libglapi.so", "libzink_dri.so"),
         minMcVersion = "",
-        maxMcVersion = "26.2"
+        maxMcVersion = "26.3-snapshot-3",
+        displayMaxMcVersion = "26.2"
     )
 
     val FREEDRENO = RendererConfig(
@@ -145,7 +149,8 @@ object RendererManager {
         ),
         requiredLibs = listOf("libOSMesa_8.so", "libvulkan_freedreno.so"),
         minMcVersion = "",
-        maxMcVersion = ""
+        maxMcVersion = "26.3-snapshot-3",
+        displayMaxMcVersion = "26.2"
     )
 
     val VIRGL = RendererConfig(
@@ -170,7 +175,8 @@ object RendererManager {
         ),
         requiredLibs = listOf("libOSMesa_81.so"),
         minMcVersion = "",
-        maxMcVersion = ""
+        maxMcVersion = "26.3-snapshot-3",
+        displayMaxMcVersion = "26.2"
     )
 
     val VGPU = RendererConfig(

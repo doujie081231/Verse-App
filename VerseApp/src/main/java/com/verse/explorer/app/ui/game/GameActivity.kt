@@ -509,6 +509,10 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
         // 绝对坐标流互相抢光标，导致可见箭头与实际点击位置错开（2.4.40 根因）
         if (hasFocus && (MenuSetting.isPhysicalMouseMode || hasPhysicalMouse())) {
             touchOverlay?.requestPointerCapture()
+        } else if (!hasFocus) {
+            // 失焦时释放指针捕获并复位实体鼠标按键状态，避免回到游戏后按键粘住/捕获错乱
+            touchOverlay?.releasePointerCapture()
+            inputHandler.resetMouseButtons()
         }
     }
 
@@ -871,7 +875,7 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
         // 输入框以及 Android 13+ 的预测性返回都可能先把 BACK 消费掉，onKeyDown 收不到。
         if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK &&
             !isMouseBackEvent(event) &&
-            touchCharInput?.isEnabled != true
+            !TouchCharInput.isActive()
         ) {
             if (event.action == android.view.KeyEvent.ACTION_UP && event.repeatCount == 0) {
                 inputHandler.onKeyDown(android.view.KeyEvent.KEYCODE_ESCAPE, null)
@@ -905,7 +909,7 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
         if (inputHandler.onKeyDown(keyCode, event)) return true
         // 游戏内返回键 = 给游戏发一对 ESC（呼出暂停菜单），不退出界面；
         // 软键盘开启时返回键交给字符输入视图收起键盘
-        if (keyCode == android.view.KeyEvent.KEYCODE_BACK && touchCharInput?.isEnabled != true) {
+        if (keyCode == android.view.KeyEvent.KEYCODE_BACK && !TouchCharInput.isActive()) {
             if (event?.action != android.view.KeyEvent.ACTION_UP) return true
             inputHandler.onKeyDown(android.view.KeyEvent.KEYCODE_ESCAPE, null)
             inputHandler.onKeyUp(android.view.KeyEvent.KEYCODE_ESCAPE, null)
@@ -917,7 +921,7 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
     override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         if (event != null && consumeGamepadKey(event)) return true
         if (inputHandler.onKeyUp(keyCode, event)) return true
-        if (keyCode == android.view.KeyEvent.KEYCODE_BACK && touchCharInput?.isEnabled != true) return true
+        if (keyCode == android.view.KeyEvent.KEYCODE_BACK && !TouchCharInput.isActive()) return true
         return super.onKeyUp(keyCode, event)
     }
 

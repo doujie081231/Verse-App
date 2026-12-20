@@ -486,17 +486,36 @@ class InGameControlOverlay(
         })
 
         // 控件组（menu_left.xml edit_layout 区块）
+        // 「当前控件组」列的是当前布局内的控件组，只做聚焦/半透明预览；
+        // 不能拿布局文件列表整布局重载——那会把未保存的编辑（键位/尺寸）直接冲掉。
+        val controlGroups = activity.controlLayout?.getControlGroups().orEmpty()
+        val groupLabels = controlGroups.map { it.name?.takeIf { name -> name.isNotBlank() } ?: it.id ?: "未命名组" }
+        val focusedIndex = controlGroups.indexOfFirst { it.id == activity.controlLayout?.getFocusedGroup() }
+            .takeIf { it >= 0 } ?: 0
         content.addView(rows.sectionHeader("控件组"))
-        content.addView(rows.spinnerRow("当前控件组", layouts, 0) { index ->
-            val name = layouts.getOrNull(index) ?: return@spinnerRow
-            runCatching {
-                activity.controlLayout?.loadLayout(Tools.CTRLMAP_PATH + "/" + name + ".json")
-            }.onFailure {
-                Toast.makeText(activity, "加载控件组失败: ${it.message}", Toast.LENGTH_SHORT).show()
-            }
+        content.addView(rows.spinnerRow("当前控件组", groupLabels, focusedIndex) { index ->
+            val group = controlGroups.getOrNull(index) ?: return@spinnerRow
+            activity.controlLayout?.setFocusedGroup(group.id)
+            Toast.makeText(activity, "已聚焦控件组：${groupLabels[index]}", Toast.LENGTH_SHORT).show()
         })
         content.addView(rows.buttonRow("控件组", "管理") {
-            activity.controlLayout?.openLoadDialog()
+            // 控件组管理同样不应重载布局；这里提供当前布局组的聚焦/取消聚焦入口
+            if (controlGroups.isEmpty()) {
+                Toast.makeText(activity, "当前布局没有控件组", Toast.LENGTH_SHORT).show()
+            } else {
+                val options = groupLabels + "取消聚焦（显示全部）"
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle("控件组")
+                    .setItems(options.toTypedArray()) { _, which ->
+                        val layout = activity.controlLayout ?: return@setItems
+                        if (which < controlGroups.size) {
+                            layout.setFocusedGroup(controlGroups[which].id)
+                        } else {
+                            layout.setFocusedGroup(null)
+                        }
+                    }
+                    .show()
+            }
         })
         content.addView(rows.buttonRow("添加按键", "添加") {
             addNewControl(ControlData())
@@ -827,6 +846,16 @@ class InGameControlOverlay(
         val layout = activity.controlLayout ?: return
         val name = layout.mLayoutFileName?.trimStart('.') ?: return
         if (name.isEmpty()) return
+        // 编辑中或有未保存修改时不能重载布局：loadLayout 会移除全部按钮并断开
+        // 编辑中的按钮引用，刚改好的键位/位置会在保存后「消失」。等退出编辑并保存后再生效。
+        if (layout.getModifiable() || layout.isModified()) {
+            LauncherPreferences.PREF_BUTTONSIZE = (if (MenuSetting.isAutoFit) {
+                (100 - MenuSetting.autoFitDist * 3).coerceIn(70, 100)
+            } else {
+                100
+            }).toFloat()
+            return
+        }
         runCatching {
             val scale = if (MenuSetting.isAutoFit) {
                 (100 - MenuSetting.autoFitDist * 3).coerceIn(70, 100)

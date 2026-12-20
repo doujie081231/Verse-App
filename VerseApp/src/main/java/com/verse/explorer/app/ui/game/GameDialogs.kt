@@ -49,11 +49,9 @@ internal fun GameActivity.showQuickInput() {
             return
         }
 
-        // 这里必须走 enable()：TouchCharInput 平时是 disabled + GONE（防止误触），
-        // 只改 visibility 再 requestFocus() 会失败——disabled 的 View 拿不到焦点，
-        // 后面的 showSoftInput 等于空调用，表现就是点「键盘」永远不弹输入法。
-        // enable() 会同时恢复 enabled/focusable、设为可见并请求焦点。
-        input.enable()
+        // 走 enableKeyboard()（对齐 ZL2）：恢复 enabled/focusable、设为可见、请求焦点、
+        // 清空残留文本并弹出输入法；自定义 InputConnection 负责把提交文本发给游戏。
+        input.enableKeyboard()
         input.bringToFront()
         // 等一帧：刚由 GONE 变 VISIBLE 的 View 这一帧还没参与焦点分派，
         // 同帧 requestFocus 仍可能失败。

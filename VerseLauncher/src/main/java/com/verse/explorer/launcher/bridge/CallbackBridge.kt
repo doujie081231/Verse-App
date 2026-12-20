@@ -11,8 +11,6 @@ object CallbackBridge {
 
     private var fclBridge: com.tungsten.fclauncher.bridge.FCLBridge? = null
     private var inputReady = false
-    private var absoluteMouseX = 0f
-    private var absoluteMouseY = 0f
 
     @JvmStatic
     fun setFCLBridge(bridge: com.tungsten.fclauncher.bridge.FCLBridge?) {
@@ -33,16 +31,14 @@ object CallbackBridge {
 
     @JvmStatic
     fun sendCursorPos(x: Double, y: Double) {
-        absoluteMouseX = x.toFloat()
-        absoluteMouseY = y.toFloat()
-        GlfwCallbackBridge.sendCursorPos(absoluteMouseX, absoluteMouseY)
+        GlfwCallbackBridge.sendCursorPos(x.toFloat(), y.toFloat())
     }
 
     @JvmStatic
     fun sendCursorDelta(dx: Double, dy: Double) {
-        absoluteMouseX += dx.toFloat()
-        absoluteMouseY += dy.toFloat()
-        GlfwCallbackBridge.sendCursorPos(absoluteMouseX, absoluteMouseY)
+        // 直接叠加到 FCL CallbackBridge 自己的鼠标坐标上（同 ZL2 sendCursorDelta），
+        // 避免本层缓存坐标与游戏侧 mouseX/mouseY 不同步导致抓取态指针漂移/错位
+        GlfwCallbackBridge.sendCursorDelta(dx.toFloat(), dy.toFloat())
     }
 
     @JvmStatic
