@@ -1,6 +1,7 @@
 package com.verse.explorer.app.ui.home
 
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,6 +81,7 @@ import com.verse.explorer.app.util.IntentHelper
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -112,7 +115,11 @@ private enum class EnvelopePhase { Entering, Closed, Opening, Opened, Closing }
  * 名单没拉到时退回纯装饰的信纸（横线、徽标、波浪线），不因为接口失败而空白。
  */
 @Composable
-internal fun EnvelopeIntroOverlay(onDismiss: () -> Unit) {
+internal fun EnvelopeIntroOverlay(
+    onDismiss: () -> Unit,
+    /** 点击左下角星空按钮：把已拉到的赞助数据交给上层，由上层打开全屏星图 */
+    onOpenStarMap: (MonthlySponsors) -> Unit
+) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -333,6 +340,30 @@ internal fun EnvelopeIntroOverlay(onDismiss: () -> Unit) {
                 )
             }
         }
+    }
+
+    // 左下角星空入口：与信封同一套纸色，跟着入场 / 退场一起淡入淡出
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(start = 24.dp, bottom = 28.dp)
+            .graphicsLayer {
+                val enter = (progress.value / ENVELOPE_ENTER_MS).coerceIn(0f, 1f)
+                alpha = (enter / 0.45f).coerceIn(0f, 1f) * fade.value
+            }
+    ) {
+        StarMapEntryButton(
+            enabled = phase != EnvelopePhase.Closing,
+            pulse = { pulse },
+            onClick = {
+                val data = monthly
+                if (data != null) {
+                    onOpenStarMap(data)
+                } else {
+                    Toast.makeText(context, "星图数据暂时拉取不到，请稍后再试", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
     }
     }
 }
@@ -851,6 +882,89 @@ private fun SponsorLetterRow(sponsor: Sponsor) {
             fontWeight = FontWeight.SemiBold
         )
     }
+}
+
+// ---------------------------------------------------------------- 星空入口
+
+/**
+ * 左下角的星空入口：与信封同一套纸感配色（米白纸条提示 + 牛皮纸按钮 + 火漆红星）。
+ * 上方纸条写明「赞助者星图已经准备好了」，按钮上的星带一圈与火漆印同手法的呼吸圈暗示可点。
+ */
+@Composable
+private fun StarMapEntryButton(
+    enabled: Boolean,
+    /** 呼吸相位（0..1 循环）；放在 lambda 里读，只走绘制阶段，不触发重组 */
+    pulse: () -> Float,
+    onClick: () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.Start) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(EnvelopeColors.Paper)
+                .border(1.dp, EnvelopeColors.Line.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = "赞助者星图已经准备好了，可以打开赞助者星图",
+                color = EnvelopeColors.Ink,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(EnvelopeColors.Flap)
+                .border(1.dp, EnvelopeColors.Line.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                .clickable(enabled = enabled) { onClick() }
+                .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StarGlyph(pulse = pulse, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "打开赞助者星图",
+                color = EnvelopeColors.Ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+/** 五角星 + 呼吸圈：与火漆印同一套提示手法，颜色用火漆红 */
+@Composable
+private fun StarGlyph(pulse: () -> Float, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension / 2f
+        val phase = pulse()
+        drawCircle(
+            color = EnvelopeColors.Seal,
+            radius = radius * (0.92f + 0.55f * phase),
+            center = center,
+            alpha = (1f - phase) * 0.45f,
+            style = Stroke(1.2.dp.toPx())
+        )
+        drawPath(starPath(center, radius * 0.78f, radius * 0.32f), EnvelopeColors.Seal)
+    }
+}
+
+/** 五角星路径：外接圆半径 [outer]、内凹点半径 [inner]，顶点朝上 */
+private fun starPath(center: Offset, outer: Float, inner: Float): Path {
+    val path = Path()
+    for (i in 0 until 10) {
+        val r = if (i % 2 == 0) outer else inner
+        val angle = -PI.toFloat() / 2f + (PI.toFloat() / 5f) * i
+        val x = center.x + r * cos(angle)
+        val y = center.y + r * sin(angle)
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    return path
 }
 
 /** `2026-11` → `11 月` */

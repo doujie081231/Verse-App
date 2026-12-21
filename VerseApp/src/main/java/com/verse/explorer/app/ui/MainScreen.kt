@@ -37,7 +37,6 @@ import com.verse.explorer.app.ui.components.AnnouncementDialog
 import com.verse.explorer.app.ui.components.ModpackImportFlow
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.SponsorStarMapDialog
-import com.verse.explorer.app.ui.components.SponsorStarNoticeDialog
 import com.verse.explorer.app.ui.components.UpdateDialog
 import com.verse.explorer.app.ui.guide.GuideAnchorRegistry
 import com.verse.explorer.app.ui.guide.GuideAnchors
@@ -171,24 +170,24 @@ fun MainScreen(
         if (guideReplayTick > 0) guideVisible = true
     }
 
-    // 启动弹窗统一调度：更新 > 公告 > 上月星图提醒 > 信封，同一次启动最多只弹一个，
-    // 避免多个弹窗叠在一起；其中星图提醒与信封不参与首次打开（首开已有协议确认与新手引导），
-    // 第二次打开起才弹，并且各自每个自然月只弹一次。
+    // 启动弹窗统一调度：更新 > 公告 > 信封，同一次启动最多只弹一个，避免多个弹窗叠在一起；
+    // 信封不参与首次打开（首开已有协议确认与新手引导），第二次打开起才弹，每个自然月只弹一次。
+    // 赞助者星图不再单独弹提醒弹窗，改为信封左下角的星空按钮入口。
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var notice by remember { mutableStateOf<AnnouncementRepository.Notice?>(null) }
+    // 全屏星图的数据与开关：由信封里的星空按钮带上来（数据来自信封自己拉的那份名单）
     var sponsorsReport by remember { mutableStateOf<MonthlySponsors?>(null) }
-    var starNoticeVisible by remember { mutableStateOf(false) }
     var starMapVisible by remember { mutableStateOf(false) }
     // 冷启动信封：每月弹一次，是否出现由下面的统一调度决定
     var envelopeVisible by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        // 打开次数与协议/引导状态：决定展示型弹窗（星图提醒、信封）能不能出现
+        // 打开次数与协议/引导状态：决定展示型弹窗（信封）能不能出现
         val openCount = AppLaunchGate.openCount(context)
         val agreementAccepted = isAgreementAccepted()
 
         coroutineScope {
-            // 三个启动检查并行拉取，展示时按优先级取第一个命中的
+            // 两个启动检查并行拉取，展示时按优先级取第一个命中的
             val updateDeferred = async {
                 if (UpdateChecker.isWithinRateLimit(context, UpdateChecker.STARTUP_INTERVAL_MS)) {
                     null
@@ -204,7 +203,6 @@ fun MainScreen(
                 }
             }
             val noticeDeferred = async { AnnouncementRepository.fetchPending(context) }
-            val sponsorsDeferred = async { SponsorsRepository.load(context) }
 
             // 1. 版本更新最紧急，命中就只弹更新
             val update = updateDeferred.await()
@@ -220,24 +218,7 @@ fun MainScreen(
                 return@coroutineScope
             }
 
-            val data = sponsorsDeferred.await()
-
-            // 3. 上月赞助结算提醒：同一结算月只提醒一次（首次打开 / 引导未结束 / 未同意协议时不弹）
-            if (data != null && AppLaunchGate.shouldShowStarReport(
-                    openCount = openCount,
-                    agreementAccepted = agreementAccepted,
-                    guideVisible = guideVisible,
-                    reportMonth = data.lastMonth.month,
-                    sponsorCount = data.lastMonth.list.size,
-                    lastShownMonth = SponsorsRepository.lastReportMonth(context)
-                )
-            ) {
-                sponsorsReport = data
-                starNoticeVisible = true
-                return@coroutineScope
-            }
-
-            // 4. 信封：每个自然月弹一次；前面已有弹窗命中时不标记，留到下一次打开再出现
+            // 3. 信封：每个自然月弹一次；前面已有弹窗命中时不标记，留到下一次打开再出现
             val month = SponsorsRepository.currentMonth()
             if (AppLaunchGate.shouldShowEnvelope(
                     openCount = openCount,
@@ -295,32 +276,8 @@ fun MainScreen(
         )
     }
 
-    // 上月赞助结算：消息弹窗点「查看星图」再进全屏星图——名单不再堆在弹窗里，星图才是主展示面
+    // 赞助者星图：信封左下角的星空按钮点开后进全屏星图——名单不堆在弹窗里，星图才是主展示面
     sponsorsReport?.let { data ->
-        val month = data.lastMonth.month
-        if (starNoticeVisible) {
-            SponsorStarNoticeDialog(
-                month = month,
-                count = data.lastMonth.list.size,
-                onView = {
-                    // 点「查看」即算已读：星图看过就不再重复提醒
-                    SponsorsRepository.markReportShown(context, month)
-                    starNoticeVisible = false
-                    starMapVisible = true
-                },
-                onSupport = {
-                    SponsorsRepository.markReportShown(context, month)
-                    starNoticeVisible = false
-                    runCatching {
-                        com.verse.explorer.app.util.IntentHelper.openUrl(context, SponsorsRepository.SUPPORT_URL)
-                    }
-                },
-                onDismiss = {
-                    SponsorsRepository.markReportShown(context, month)
-                    starNoticeVisible = false
-                }
-            )
-        }
         if (starMapVisible) {
             SponsorStarMapDialog(
                 monthly = data,
@@ -496,6 +453,10 @@ fun MainScreen(
                 onDismiss = {
                     EnvelopeIntroGate.consumed = true
                     envelopeVisible = false
+                },
+                onOpenStarMap = { data ->
+                    sponsorsReport = data
+                    starMapVisible = true
                 }
             )
         }
