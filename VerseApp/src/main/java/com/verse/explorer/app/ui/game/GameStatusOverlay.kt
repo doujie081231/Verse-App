@@ -32,6 +32,11 @@ class GameStatusOverlay(
     private val logManager: GameLogManager
 ) {
 
+    /**
+     * 需要整体淡入淡出的根视图（全屏半透明遮罩 + 居中卡片）。
+     * 之前存的是卡片本身，hide() 只把卡片隐藏，根视图的 0x40000000 全屏遮罩一直留在窗口里，
+     * 导致加载结束后游戏画面始终被压暗 25%。
+     */
     private var overlay: FrameLayout? = null
     private var contentRoot: LinearLayout? = null
     private var titleView: TextView? = null
@@ -65,7 +70,7 @@ class GameStatusOverlay(
                 FrameLayout.LayoutParams.WRAP_CONTENT
             ).apply { gravity = Gravity.CENTER }
         }
-        overlay = card
+        overlay = root
 
         // 卡片内部垂直内容
         val inner = LinearLayout(activity).apply {
