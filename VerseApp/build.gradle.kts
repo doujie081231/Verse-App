@@ -28,8 +28,8 @@ android {
         applicationId = "com.verse.explorer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 280
-        versionName = "1.8.1-test2"
+        versionCode = 281
+        versionName = "1.8.1"
 
         // 把打包时选定的目标架构写进 BuildConfig，启动时与设备 ABI 比对，
         // 装错架构的包（例如 arm64 包跑在 32 位设备上）直接进错误页而不是闪退
