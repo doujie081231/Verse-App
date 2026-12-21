@@ -97,11 +97,16 @@ public class EditControlSideDialog extends SideDialogView {
         buildColorSelector();
         loadAdapter();
         setupRealTimeListeners();
+        // 首次选按钮时对话框可能还没 inflate（mKeycodeSpinners 里都是 null，绑不了监听），
+        // 等这里视图建好、adapter 就绪后补绑一次当前按钮的键位下拉。
+        if (mCurrentlyEditedButton != null) {
+            bindKeycodeSpinnerListeners(mCurrentlyEditedButton);
+        }
     }
 
     @Override
     protected void onDestroy() {
-        mColorSelector.disappear(true);
+        if (mColorSelector != null) mColorSelector.disappear(true);
     }
 
     private void buildColorSelector() {
@@ -119,7 +124,7 @@ public class EditControlSideDialog extends SideDialogView {
      * Slide out the layout
      */
     public void disappearColor() {
-        mColorSelector.disappear(false);
+        if (mColorSelector != null) mColorSelector.disappear(false);
     }
 
     /**
@@ -231,6 +236,7 @@ public class EditControlSideDialog extends SideDialogView {
     /** 同步键值栏文本；loadValues 与选择回调共用 */
     private void refreshKeycodeTextview(int slot) {
         if (slot < 0 || slot >= mKeycodeSpinners.length || mAdapter == null) return;
+        if (mKeycodeSpinners[slot] == null) return;
         int position = mKeycodeSpinners[slot].getSelectedItemPosition();
         if (position < 0 || position >= mAdapter.getCount()) return;
         Object item = mAdapter.getItem(position);
@@ -252,7 +258,10 @@ public class EditControlSideDialog extends SideDialogView {
         if (keycode == null) return;
         boolean changed = props.keycodes[slot] != keycode;
         props.keycodes[slot] = keycode;
-        mKeycodeSpinners[slot].setSelection(adapterIndex);
+        Spinner spinner = mKeycodeSpinners[slot];
+        if (spinner != null && spinner.getSelectedItemPosition() != adapterIndex) {
+            spinner.setSelection(adapterIndex);
+        }
         refreshKeycodeTextview(slot);
         if (changed) markModified();
     }
@@ -630,16 +639,25 @@ public class EditControlSideDialog extends SideDialogView {
             return;
         }
         button.getControlView().addOnLayoutChangeListener(mLayoutChangedListener);
+        // 首次选择按钮时对话框还没 inflate（mKeycodeSpinners 尚未赋值，元素全为 null），
+        // 这时绑不了监听，交给 onInflate 结束后补绑；已 inflate 时则立即绑定。
+        bindKeycodeSpinnerListeners(button);
+    }
 
-        // 每个下拉监听都绑定到当前按钮对象：AdapterView 的 onItemSelected 会晚于
-        // loadValues 异步派发，若回调时读取「当前编辑对象」会把上一个按钮/程序的
-        // 选中位置写到新选中的按钮上（修改键位后保存错乱/丢失）。
-        final ControlInterface target = button;
+    /**
+     * 把键位下拉的选中监听绑定到指定按钮对象：AdapterView 的 onItemSelected 会晚于
+     * loadValues 异步派发，若回调时读取「当前编辑对象」会把上一个按钮/程序的选中位置
+     * 写到新选中的按钮上（修改键位后保存错乱/丢失）。未 inflate 时对应 spinner 为 null，跳过。
+     */
+    private void bindKeycodeSpinnerListeners(final ControlInterface target) {
+        if (target == null) return;
         for (int i = 0; i < mKeycodeSpinners.length; ++i) {
             final int slot = i;
-            mKeycodeSpinners[i].setOnItemSelectedListener((SimpleItemSelectedListener) (parent, view, position, id) -> {
+            final Spinner spinner = mKeycodeSpinners[i];
+            if (spinner == null) continue;
+            spinner.setOnItemSelectedListener((SimpleItemSelectedListener) (parent, view, position, id) -> {
                 if (mCurrentlyEditedButton != target) return;
-                if (position != mKeycodeSpinners[slot].getSelectedItemPosition()) return;
+                if (spinner.getSelectedItemPosition() != position) return;
                 if (target.getProperties() == null || target.getProperties().keycodes == null ||
                         slot >= target.getProperties().keycodes.length) {
                     return;
