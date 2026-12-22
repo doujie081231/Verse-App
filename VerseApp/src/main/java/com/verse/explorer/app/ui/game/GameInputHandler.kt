@@ -191,6 +191,17 @@ class GameInputHandler(
     // GUI 态屏幕坐标 → 渲染 buffer 坐标的精确映射（刘海避让/窗口比例/强制分辨率场景），
     var pointerMapper: ((Float, Float) -> Pair<Int, Int>?)? = null
 
+    /**
+     * 控制布局 pointerFollow 按钮在 GUI 态拖动时移动光标（按帧增量、屏幕坐标）。
+     * 走与触控滑动相同的 setPointer 映射（刘海避让/强制分辨率/窗口比例）。
+     */
+    fun movePointerBy(dx: Float, dy: Float) {
+        if (isGrabbing) return
+        val nx = (cursorX + dx).coerceIn(0f, screenWidth.toFloat())
+        val ny = (cursorY + dy).coerceIn(0f, screenHeight.toFloat())
+        setPointer(nx, ny)
+    }
+
     private fun setPointer(x: Float, y: Float) {
         pointerX = x
         pointerY = y

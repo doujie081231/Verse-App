@@ -44,6 +44,11 @@ public class ControlButton extends TextView implements ControlInterface {
     private long mDownTime;
     private float mDownX, mDownY;
 
+    /** pointerFollow：上一帧的按钮内坐标（抓取态转动视角 / GUI 态移动光标都按帧增量下发） */
+    private float mLastLookX, mLastLookY;
+    /** 按下时的鼠标抓取状态：手势中途切换菜单/抓取态时重新锚定，避免跨状态累计位移 */
+    private boolean mFollowGrabbing;
+
     public ControlButton(ControlLayout layout, ControlData properties) {
         super(layout.getContext());
         mControlLayout = layout;
@@ -145,6 +150,12 @@ public class ControlButton extends TextView implements ControlInterface {
                 final int moveIndex = mDownPointerId == -1 ? -1 : event.findPointerIndex(mDownPointerId);
                 if(moveIndex == -1) break;
 
+                // pointerFollow：按住拖动控制视角/指针——抓取态发送视角增量，GUI 态移动光标；
+                // 与按键按下/抬起互不干扰
+                if (getProperties().pointerFollow) {
+                    handlePointerFollowMove(event, moveIndex);
+                }
+
                 //If out of bounds
                 if(event.getX(moveIndex) < getControlView().getLeft() || event.getX(moveIndex) > getControlView().getRight() ||
                         event.getY(moveIndex) < getControlView().getTop()  || event.getY(moveIndex) > getControlView().getBottom()){
@@ -182,6 +193,9 @@ public class ControlButton extends TextView implements ControlInterface {
                     mDownTime = event.getEventTime();
                     mDownX = newX;
                     mDownY = newY;
+                    mLastLookX = newX;
+                    mLastLookY = newY;
+                    mFollowGrabbing = CallbackBridge.isGrabbing();
                     // 按下即切换控件组：仓库布局把切换键的绑定放在 pressEvent 上，
                     // 只在抬手点击时处理会让这类布局的所有面板都打不开
                     if (getProperties().pressBindViewGroups != null
@@ -235,6 +249,38 @@ public class ControlButton extends TextView implements ControlInterface {
     }
 
 
+
+    /**
+     * pointerFollow 按钮拖动：抓取态（游戏控制视角）按帧增量走相对鼠标增量；
+     * GUI 态按帧增量移动光标。
+     * 两种状态按同一灵敏度换算，切换状态（打开/关闭菜单）时重新锚定避免视角突跳。
+     */
+    private void handlePointerFollowMove(MotionEvent event, int pointerIndex) {
+        final float x = event.getX(pointerIndex);
+        final float y = event.getY(pointerIndex);
+        final boolean grabbing = CallbackBridge.isGrabbing();
+        if (grabbing != mFollowGrabbing) {
+            mFollowGrabbing = grabbing;
+            mLastLookX = x;
+            mLastLookY = y;
+            return;
+        }
+        final float frameDX = x - mLastLookX;
+        final float frameDY = y - mLastLookY;
+        mLastLookX = x;
+        mLastLookY = y;
+        if (frameDX == 0f && frameDY == 0f) return;
+        final float sensitivity = (float) com.tungsten.fcl.setting.MenuSetting.INSTANCE.getMouseSensitivity();
+        final float dx = frameDX * sensitivity;
+        final float dy = frameDY * sensitivity;
+        if (grabbing) {
+            // 与 GameInputHandler.handleGrabbedTouch 同一通路/口径（相对增量转视角）
+            CallbackBridge.sendCursorDelta(dx, dy);
+        } else {
+            ControlLayout parent = getControlLayoutParent();
+            if (parent != null) parent.dispatchPointerFollowMove(dx, dy);
+        }
+    }
 
     @SuppressWarnings("BooleanMethodIsAlwaysInverted")
     public boolean triggerToggle(){

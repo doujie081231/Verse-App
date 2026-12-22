@@ -69,6 +69,8 @@ public class ControlData {
     public float strokeWidth;     // Dp instead of % now
     public float cornerRadius;  //0-100%
     public boolean isSwipeable;
+    /** pointerFollow：抓取态拖动本按钮转动视角，GUI 态拖动移动光标（基岩版触控视角区） */
+    public boolean pointerFollow;
     public boolean displayInGame;
     public boolean displayInMenu;
     private float width;         //Dp instead of Px now
@@ -178,6 +180,7 @@ public class ControlData {
                 ? null : new ArrayList<>(controlData.bindViewGroups);
         this.pressBindViewGroups = controlData.pressBindViewGroups == null
                 ? null : new ArrayList<>(controlData.pressBindViewGroups);
+        this.pointerFollow = controlData.pointerFollow;
         this.percentWidth = controlData.percentWidth;
         this.percentHeight = controlData.percentHeight;
         this.percentWidthRefHeight = controlData.percentWidthRefHeight;

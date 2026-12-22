@@ -451,7 +451,7 @@ class GameLaunchOrchestrator(
         optionsInjector.ensureFclOptions(repository, fclVersion)
         optionsInjector.injectOnboardingSkip(repository, params.versionId)
         optionsInjector.injectGameLanguage(repository, fclVersion)
-        optionsInjector.injectGraphicsBackend(
+        val injectedGraphicsBackend = optionsInjector.injectGraphicsBackend(
             repository, fclVersion, params.renderer,
             if (!verSettings.usesGlobal) verSettings.graphicsBackend else null,
             mcVersion = versionMc
@@ -556,48 +556,63 @@ class GameLaunchOrchestrator(
                     val useTurnip = isQualcomm && !(if (!verSettings.usesGlobal) verSettings.vkDriverSystem
                     else SettingsRepository.getVkDriverSystem())
                     val driverPath = if (useTurnip) activity.applicationInfo.nativeLibraryDir else null
-                    var ensure = com.verse.explorer.app.device.VulkanCheckManager.ensureSupported(
-                        activity, versionMc, useTurnip, driverPath
-                    )
-                    // 换过「驱动来源（系统驱动 / Turnip）」后旧记录对不上，ensureSupported 只会返回
-                    // NEED_CHECK 并把 shim 门控留在安全侧（关闭）。以前这里直接照常启动，
-                    // 于是系统驱动缺 VK_EXT_vertex_attribute_divisor 的机器（只报了 KHR 新名）
-                    // 拿不到 vkshim 合成的扩展 → RenderPearl 报 "Device missing capabilities" → 进不去。
-                    // ZL2 的 checkVulkanThenLaunch 在这种情况下会现场跑一次检测，这里对齐。
-                    var caps: com.verse.explorer.app.device.VulkanCapabilities? = null
-                    if (ensure == com.verse.explorer.app.device.VulkanEnsureResult.NEED_CHECK) {
-                        caps = com.verse.explorer.app.device.VulkanCheckManager.check(
-                            activity, useTurnip, driverPath
-                        )
-                        ensure = com.verse.explorer.app.device.VulkanCheckManager.ensureSupported(
+                    // OpenGL 图形后端（GL 渲染器固定 opengl）启动前不做 Vulkan 兼容性检测：
+                    // 走 OpenGL 后端不经过 Vulkan。否则老设备（如 Android 9 + Vulkan 1.1 驱动）
+                    // 会在 native 检测 vkCreateInstance/驱动能力时直接崩溃，表现为一点启动就闪退回桌面。
+                    if (injectedGraphicsBackend.equals("opengl", ignoreCase = true)) {
+                        // 只按缓存刷新 vkshim 门控（ensureSupported 只读本地记录，不触发 native 检测）；
+                        // 无缓存时保持在安全侧（shim 关闭）
+                        com.verse.explorer.app.device.VulkanCheckManager.ensureSupported(
                             activity, versionMc, useTurnip, driverPath
                         )
                         VerseLogger.info(
-                            "Vulkan 现场检测完成: 探测=${caps != null}, 结论=$ensure, " +
-                                "shim=${com.verse.explorer.app.device.VulkanCheckManager.needsVulkanShim}",
+                            "图形后端=$injectedGraphicsBackend（OpenGL），跳过 26.x Vulkan 兼容性检测",
                             TAG
                         )
-                    }
-                    VerseLogger.info(
-                        "Vulkan 能力评估: shim=${com.verse.explorer.app.device.VulkanCheckManager.needsVulkanShim}" +
-                            "（版本=${fclVersion.id}/${versionMc}, turnip=$useTurnip, 结论=$ensure）", TAG
-                    )
-
-                    // 能力不足时把缺失项列出来，让用户自己决定是否继续（对齐 ZL2 的
-                    // decideVulkanLaunch：不擅自拦，也不静默启动后进游戏闪退）
-                    if (ensure == com.verse.explorer.app.device.VulkanEnsureResult.UNSUPPORTED) {
-                        val support = caps?.supportFor(versionMc)
-                        val missing = support?.missingRequired
-                            ?.joinToString("\n") { "· ${it.dependency.name}" }
-                            .orEmpty()
-                        VerseLogger.warn(
-                            "Vulkan 能力不足（${fclVersion.id}）：${missing.replace("\n", " / ")}", TAG
+                    } else {
+                        var ensure = com.verse.explorer.app.device.VulkanCheckManager.ensureSupported(
+                            activity, versionMc, useTurnip, driverPath
                         )
-                        val go = askContinueWithoutVulkan(missing)
-                        if (!go) {
-                            VerseLogger.info("用户取消启动（Vulkan 能力不足）", TAG)
-                            withContext(Dispatchers.Main) { activity.finish() }
-                            return
+                        // 换过「驱动来源（系统驱动 / Turnip）」后旧记录对不上，ensureSupported 只会返回
+                        // NEED_CHECK 并把 shim 门控留在安全侧（关闭）。以前这里直接照常启动，
+                        // 于是系统驱动缺 VK_EXT_vertex_attribute_divisor 的机器（只报了 KHR 新名）
+                        // 拿不到 vkshim 合成的扩展 → RenderPearl 报 "Device missing capabilities" → 进不去。
+                        // ZL2 的 checkVulkanThenLaunch 在这种情况下会现场跑一次检测，这里对齐。
+                        var caps: com.verse.explorer.app.device.VulkanCapabilities? = null
+                        if (ensure == com.verse.explorer.app.device.VulkanEnsureResult.NEED_CHECK) {
+                            caps = com.verse.explorer.app.device.VulkanCheckManager.check(
+                                activity, useTurnip, driverPath
+                            )
+                            ensure = com.verse.explorer.app.device.VulkanCheckManager.ensureSupported(
+                                activity, versionMc, useTurnip, driverPath
+                            )
+                            VerseLogger.info(
+                                "Vulkan 现场检测完成: 探测=${caps != null}, 结论=$ensure, " +
+                                    "shim=${com.verse.explorer.app.device.VulkanCheckManager.needsVulkanShim}",
+                                TAG
+                            )
+                        }
+                        VerseLogger.info(
+                            "Vulkan 能力评估: shim=${com.verse.explorer.app.device.VulkanCheckManager.needsVulkanShim}" +
+                                "（版本=${fclVersion.id}/${versionMc}, turnip=$useTurnip, 结论=$ensure）", TAG
+                        )
+
+                        // 能力不足时把缺失项列出来，让用户自己决定是否继续（对齐 ZL2 的
+                        // decideVulkanLaunch：不擅自拦，也不静默启动后进游戏闪退）
+                        if (ensure == com.verse.explorer.app.device.VulkanEnsureResult.UNSUPPORTED) {
+                            val support = caps?.supportFor(versionMc)
+                            val missing = support?.missingRequired
+                                ?.joinToString("\n") { "· ${it.dependency.name}" }
+                                .orEmpty()
+                            VerseLogger.warn(
+                                "Vulkan 能力不足（${fclVersion.id}）：${missing.replace("\n", " / ")}", TAG
+                            )
+                            val go = askContinueWithoutVulkan(missing)
+                            if (!go) {
+                                VerseLogger.info("用户取消启动（Vulkan 能力不足）", TAG)
+                                withContext(Dispatchers.Main) { activity.finish() }
+                                return
+                            }
                         }
                     }
                 }

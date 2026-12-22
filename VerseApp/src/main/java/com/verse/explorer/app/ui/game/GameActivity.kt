@@ -1036,6 +1036,8 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
 
             val layout = ControlLayout(this)
             layout.setModifiable(false)
+            // 仓库布局（如基岩版触控）的 pointerFollow 视角按钮：GUI 态拖动移动光标
+            layout.setPointerFollowMoveListener { dx, dy -> inputHandler.movePointerBy(dx, dy) }
             controlLayout = layout
 
             val jsonPath = Tools.CTRLMAP_PATH + "/Default.json"

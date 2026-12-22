@@ -165,6 +165,9 @@ public final class RepoLayoutConverter {
                 d.pressBindViewGroups = readBindGroups(press);
             }
             if (truthy(event.get("swipable"))) d.isSwipeable = true;
+            // 按钮事件 pointerFollow：拖动按钮控制鼠标指针（抓取态转动视角、菜单态移动光标）。
+            // 仓库布局（如 MBE 基岩版触控）用大块视角按钮实现滑动转向，不保留该字段会导致滑动无法转向。
+            if (truthy(event.get("pointerFollow"))) d.pointerFollow = true;
             // 点击切换控件组：clickEvent.bindViewGroup 为要切换显示状态的组 id 列表
             JsonObject clickEvent = asObj(event.get("clickEvent"));
             if (clickEvent != null) d.bindViewGroups = readBindGroups(clickEvent);

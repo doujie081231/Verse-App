@@ -68,6 +68,9 @@ public class ControlLayout extends FrameLayout implements GrabListener {
 	private String mEditorPreviewScenario = null;
 	/** 编辑器聚焦的控件组：其余组半透明显示，便于在复杂布局里看清当前组（控件预览） */
 	private String mFocusedGroupId = null;
+	/** pointerFollow 按钮在 GUI 态拖动时的光标移动回调（由宿主 Activity 注入） */
+	public interface PointerFollowMoveListener { void onPointerFollowMove(float dx, float dy); }
+	private PointerFollowMoveListener mPointerFollowMoveListener;
 	private static final float FOCUS_DIM_ALPHA = 0.25f;
 	/** 最后一次输入来源（触摸/鼠标/手柄）：驱动「鼠标或手柄操作时隐藏」的控件组 */
 	private int mLastInputSource = CustomControls.ControlGroupData.INPUT_TOUCH;
@@ -1041,6 +1044,15 @@ public class ControlLayout extends FrameLayout implements GrabListener {
 
 	public void notifyAppMenu() {
 		if(mMenuListener != null) mMenuListener.onClickedMenu();
+	}
+
+	public void setPointerFollowMoveListener(PointerFollowMoveListener listener) {
+		mPointerFollowMoveListener = listener;
+	}
+
+	/** pointerFollow 按钮在 GUI 态拖动：按帧增量移动光标（由 GameInputHandler 按屏幕坐标口径落点） */
+	public void dispatchPointerFollowMove(float dx, float dy) {
+		if (mPointerFollowMoveListener != null) mPointerFollowMoveListener.onPointerFollowMove(dx, dy);
 	}
 
 	/** Cached getter for perf purposes */

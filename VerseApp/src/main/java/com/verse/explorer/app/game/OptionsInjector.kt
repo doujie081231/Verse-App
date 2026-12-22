@@ -140,8 +140,8 @@ class OptionsInjector(private val activity: Context) {
         renderer: String,
         backendOverride: String? = null,
         mcVersion: String? = null
-    ) {
-        runCatching {
+    ): String {
+        return runCatching {
             val runDir = repository.getRunDirectory(version.id)
             // 实例 id 可能不是 MC 版本号（整合包用包名作 id），版本门控一律用解析出的真实版本
             val resolvedMc = mcVersion?.takeIf { it.isNotBlank() } ?: version.id
@@ -199,9 +199,11 @@ class OptionsInjector(private val activity: Context) {
                     TAG
                 )
             }
+            // 返回最终注入的后端值：启动流程据此判断 OpenGL 后端跳过 Vulkan 兼容性检测
+            backend
         }.onFailure {
             VerseLogger.warn("注入 preferredGraphicsBackend 失败: ${it.message}", TAG)
-        }
+        }.getOrDefault("default")
     }
 
     /**
