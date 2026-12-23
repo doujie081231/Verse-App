@@ -69,8 +69,12 @@ class VerseApplication : Application(), ImageLoaderFactory {
             }
             .crossfade(true)
             .components {
-                // GIF 动图解码器：背景图片支持动态 GIF
-                add(GifDecoder.Factory())
+                // 动图解码：Android 9+ 走系统 ImageDecoder（支持 GIF 与动态 WebP），更低版本走 GifDecoder
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(coil.decode.ImageDecoderDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
             }
             .build()
     }
