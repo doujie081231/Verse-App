@@ -78,6 +78,8 @@ object SettingsRepository {
         private const val KEY_SIDEBAR_GLASS = "sidebar_liquid_glass"
         private const val KEY_SIDEBAR_LABELS = "sidebar_show_labels"
         private const val KEY_LOADER_STYLE = "loader_style"
+        // 自定义加载动画（上传的表情包/GIF）内部文件路径，空=默认玫瑰曲线
+        private const val KEY_LOADER_IMAGE_PATH = "loader_image_path"
         // 下载进度条动画样式（linear/wave/stripe/glow/segment/dots）
         private const val KEY_PROGRESS_STYLE = "progress_bar_style"
         // 页面切换动画样式（material/slide/fade/scale/sharedAxisY/none）与速度倍率（0.5~2）
@@ -593,6 +595,13 @@ object SettingsRepository {
 
     fun setLoaderStyle(style: String) {
         prefs().edit().putString(KEY_LOADER_STYLE, style).apply()
+    }
+
+    /** 自定义加载动画表情包的内部文件路径（空=使用默认玫瑰曲线） */
+    fun getLoaderImagePath(): String = prefs().getString(KEY_LOADER_IMAGE_PATH, "") ?: ""
+
+    fun setLoaderImagePath(path: String) {
+        prefs().edit().putString(KEY_LOADER_IMAGE_PATH, path).apply()
     }
 
     /** 下载进度条动画样式：linear / wave / stripe / glow / segment / dots（默认线性） */

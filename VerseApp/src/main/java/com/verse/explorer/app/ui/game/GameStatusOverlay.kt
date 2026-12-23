@@ -23,7 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.verse.explorer.app.game.GameLogManager
-import com.verse.explorer.app.ui.components.RoseCurveLoader
+import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.theme.VerseColors
 
 @SuppressLint("SetTextIsChecked")
@@ -120,8 +120,9 @@ class GameStatusOverlay(
                 )
             }.also { cv ->
                 cv.setContent {
-                    RoseCurveLoader(
+                    RoseLoader(
                         modifier = Modifier.fillMaxSize(),
+                        size = 120.dp,
                         color = VerseColors.PcAccent
                     )
                 }

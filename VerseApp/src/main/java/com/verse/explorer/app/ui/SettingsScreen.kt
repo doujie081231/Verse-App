@@ -51,6 +51,7 @@ import com.verse.explorer.app.data.MousePointerSetting
 import com.verse.explorer.app.data.UpdateChecker
 import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.components.PcButton
+import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.launcher.renderer.RendererManager
 import com.verse.explorer.launcher.renderer.config.RendererConfigSpecs
 import com.verse.explorer.launcher.renderer.RendererPluginManager
@@ -248,6 +249,22 @@ fun SettingsScreen(navController: NavHostController) {
             }
         }
     }
+    // 加载动画表情包：GIF 动图/图片，导入到内部存储后替换玫瑰曲线加载动画
+    val loaderPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val appContext = context.applicationContext
+            scope.launch(Dispatchers.IO) {
+                val ok = VersePersonalization.importLoaderImage(appContext, uri)
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        appContext,
+                        if (ok) "加载动画表情包已更换" else "表情包导入失败，请换一个文件重试",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
 
     fun saveAll() {
         settingsRepo.apply {
@@ -310,6 +327,7 @@ fun SettingsScreen(navController: NavHostController) {
         VersePersonalization.applyLauncherFullScreen(true)
         VersePersonalization.clear(context, "image")
         VersePersonalization.clear(context, "video")
+        VersePersonalization.clearLoaderImage()
         bgOpacity = 95
         bgBlur = 0
         bgBlurType = "background"
@@ -981,6 +999,76 @@ fun SettingsScreen(navController: NavHostController) {
                                 fontSize = 11.sp,
                                 color = VerseColors.PcTextMuted
                             )
+                        }
+                    }
+
+                    item {
+                        PcCard(title = "加载动画") {
+                            val customLoader = VersePersonalization.loaderImagePath
+                            // 预览容器：实时展示当前加载动画（玫瑰曲线 / 已上传的表情包）
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(168.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = VerseColors.PcBgSecondary,
+                                border = BorderStroke(1.dp, VerseColors.PcBorder)
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    Text(
+                                        text = "预览",
+                                        fontSize = 11.sp,
+                                        color = VerseColors.PcTextMuted,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(10.dp)
+                                    )
+                                    RoseLoader(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .size(96.dp),
+                                        size = 96.dp,
+                                        color = VerseColors.PcAccent
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = if (customLoader != null) "当前：自定义表情包" else "当前：玫瑰曲线",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = VerseColors.PcTextSecondary
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "可上传自己的表情包（GIF 动图 / 图片）替换玫瑰曲线加载动画；" +
+                                    "启动检查、账号登录、进入游戏等位置的加载动画会同步生效。",
+                                fontSize = 11.sp,
+                                color = VerseColors.PcTextMuted
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PcButton(
+                                    text = if (customLoader != null) "更换表情包" else "上传表情包",
+                                    onClick = { loaderPicker.launch("image/*") },
+                                    variant = PcButtonVariant.OUTLINE,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (customLoader != null) {
+                                    PcButton(
+                                        text = "恢复玫瑰曲线",
+                                        onClick = {
+                                            VersePersonalization.clearLoaderImage()
+                                            Toast.makeText(context, "已恢复玫瑰曲线加载动画", Toast.LENGTH_SHORT).show()
+                                        },
+                                        variant = PcButtonVariant.OUTLINE,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
                     }
 

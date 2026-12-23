@@ -251,6 +251,8 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
             setupImmersiveMode()
 
             MenuSetting.init(getFilesDir())
+            // 游戏 Activity 运行在 :game 独立进程：加载个性化设置，启动状态遮罩里的加载动画才能读到自定义表情包
+            com.verse.explorer.app.data.VersePersonalization.load(applicationContext)
             // 系统级游戏模式：启动阶段先登记为「游戏中（加载）」，首帧就绪后再转正式游戏态。
             // 关掉开关则完全不上报，退回系统默认调度。
             if (MenuSetting.isGameMode) {

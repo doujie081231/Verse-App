@@ -53,6 +53,10 @@ object VersePersonalization {
     var loaderStyle by mutableStateOf("rose")
         private set
 
+    /** 自定义加载动画（上传的表情包/GIF）内部文件路径；null=使用默认玫瑰曲线 */
+    var loaderImagePath by mutableStateOf<String?>(null)
+        private set
+
     /** 下载进度条动画样式：linear / wave / stripe / glow / segment / dots（默认经典线性） */
     var progressStyle by mutableStateOf("linear")
         private set
@@ -108,6 +112,12 @@ object VersePersonalization {
             .takeIf { it == "background" || it == "foreground" } ?: "background"
         videoVolume = SettingsRepository.getVideoVolume().coerceIn(0, 100)
         loaderStyle = SettingsRepository.getLoaderStyle()
+        val savedLoaderImage = SettingsRepository.getLoaderImagePath()
+        loaderImagePath = savedLoaderImage.takeIf { it.isNotEmpty() && File(it).exists() }
+        if (loaderImagePath == null && savedLoaderImage.isNotEmpty()) {
+            // 文件已被清理/换机等导致丢失：清空失效路径，回落默认玫瑰曲线
+            SettingsRepository.setLoaderImagePath("")
+        }
         progressStyle = SettingsRepository.getProgressStyle()
         pageAnimStyle = SettingsRepository.getPageAnimStyle()
         pageAnimSpeed = SettingsRepository.getPageAnimSpeed()
@@ -161,6 +171,37 @@ object VersePersonalization {
     fun applyLoaderStyle(style: String) {
         loaderStyle = style
         SettingsRepository.setLoaderStyle(style)
+    }
+
+    /**
+     * 从 SAF 导入自定义加载动画（表情包 / GIF 动图 / 图片）到内部目录，成功返回 true 并立即生效。
+     * 文件名带时间戳：旧文件删除后换用新路径，避免图片框架命中旧图的内存/磁盘缓存。
+     */
+    fun importLoaderImage(context: Context, uri: Uri): Boolean {
+        val dir = File(context.filesDir, "loader").apply { mkdirs() }
+        val ext = extensionOf(context, uri, fallback = "gif")
+        val target = File(dir, "loader_custom_${System.currentTimeMillis()}.$ext")
+        if (!copyToInternal(context, uri, target)) return false
+        val old = loaderImagePath
+        loaderImagePath = target.absolutePath
+        SettingsRepository.setLoaderImagePath(target.absolutePath)
+        if (!old.isNullOrEmpty() && old != target.absolutePath) {
+            runCatching { File(old).delete() }
+        }
+        // 清理早期导入遗留的旧表情包，避免内部存储堆积
+        runCatching {
+            dir.listFiles()?.forEach { f ->
+                if (f.absolutePath != target.absolutePath) f.delete()
+            }
+        }
+        return true
+    }
+
+    /** 恢复默认玫瑰曲线加载动画，并删除导入的表情包文件 */
+    fun clearLoaderImage() {
+        loaderImagePath?.let { runCatching { File(it).delete() } }
+        loaderImagePath = null
+        SettingsRepository.setLoaderImagePath("")
     }
 
     /** 下载进度条动画样式（改即存，进度条在绘制时读取） */

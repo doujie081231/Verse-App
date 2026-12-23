@@ -185,8 +185,9 @@ fun PcLaunchOverlay(
                 }
 
                 Box(modifier = Modifier.size(96.dp)) {
-                RoseCurveLoader(
+                RoseLoader(
                     modifier = Modifier.fillMaxSize(),
+                    size = 96.dp,
                     color = VerseColors.PcAccent
                 )
             }
