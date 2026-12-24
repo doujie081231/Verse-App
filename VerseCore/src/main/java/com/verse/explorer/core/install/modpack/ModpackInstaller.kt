@@ -97,6 +97,21 @@ private const val TAG = "ModpackInstaller"
      * 不支持的格式（手动整合包等）抛 UnsupportedModpackException。
      */
     fun readModpack(zipFile: File, charset: Charset = Charsets.UTF_8): Modpack {
+        tryReadModpack(zipFile, charset)?.let { return it }
+        // 手动重新打包的 zip 往往多套了一层顶层文件夹，直接在各 provider 读根清单会全部失败：
+        // 定位真实根目录，把单层顶层文件夹剥掉后再识别一次
+        val flattened = flattenSingleRootZip(zipFile)
+        if (flattened != null) {
+            try {
+                tryReadModpack(flattened, charset)?.let { return it }
+            } finally {
+                runCatching { flattened.delete() }
+            }
+        }
+        throw IOException("无法识别的整合包格式: ${zipFile.name}")
+    }
+
+    private fun tryReadModpack(zipFile: File, charset: Charset): Modpack? {
         val providers: List<ModpackProvider> = listOf(
             com.tungsten.fclcore.mod.mcbbs.McbbsModpackProvider.INSTANCE,
             com.tungsten.fclcore.mod.curse.CurseModpackProvider.INSTANCE,
@@ -118,7 +133,59 @@ private const val TAG = "ModpackInstaller"
             }
         } catch (_: Exception) {
         }
-        throw IOException("无法识别的整合包格式: ${zipFile.name}")
+        return null
+    }
+
+    /**
+     * 若 zip 内所有有效文件都位于同一个顶层文件夹下（手动打包常见），
+     * 生成一个剥掉该顶层文件夹的临时扁平 zip；否则返回 null。
+     */
+    private fun flattenSingleRootZip(zipFile: File): File? {
+        var temp: File? = null
+        return try {
+            ZipFile(zipFile).use { zip ->
+                val entries = ArrayList<ZipArchiveEntry>()
+                val roots = HashSet<String>()
+                val enum = zip.entries
+                while (enum.hasMoreElements()) {
+                    val e = enum.nextElement()
+                    val normalized = e.name.replace('\\', '/').trimStart('/')
+                    if (normalized.isEmpty()) continue
+                    val first = normalized.substringBefore('/')
+                    val leaf = normalized.substringAfterLast('/')
+                    // 忽略 macOS 打包附带的元数据
+                    if (first == "__MACOSX" || leaf == ".DS_Store" || leaf == "Thumbs.db") continue
+                    if (!normalized.contains('/')) return null // 根目录已有文件，不是套了一层文件夹
+                    roots.add(first)
+                    entries.add(e)
+                }
+                if (roots.size != 1 || entries.isEmpty()) return null
+                val prefix = roots.first() + "/"
+                temp = File.createTempFile(
+                    "modpack_flat_",
+                    ".zip",
+                    zipFile.parentFile ?: File(System.getProperty("java.io.tmpdir") ?: ".")
+                )
+                java.util.zip.ZipOutputStream(temp!!.outputStream()).use { out ->
+                    for (e in entries) {
+                        val normalized = e.name.replace('\\', '/').trimStart('/')
+                        val newName = normalized.removePrefix(prefix)
+                        if (newName.isEmpty()) continue
+                        out.putNextEntry(java.util.zip.ZipEntry(newName))
+                        if (!e.isDirectory) {
+                            zip.getInputStream(e).use { input -> input.copyTo(out) }
+                        }
+                        out.closeEntry()
+                    }
+                }
+                Log.i(TAG, "整合包检测到单层顶层文件夹 $prefix，已按扁平结构重新打包识别")
+                temp
+            }
+        } catch (e: Exception) {
+            runCatching { temp?.delete() }
+            Log.w(TAG, "尝试剥离整合包顶层文件夹失败: ${e.message}")
+            null
+        }
     }
 
     /**
@@ -149,13 +216,16 @@ private const val TAG = "ModpackInstaller"
         context: android.content.Context? = null,
         onEvent: (ModpackTaskEvent) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        var tempZip: File? = null
         runCatching {
             cancelled = false
             progressListenerKeys.clear()
             stageCounters.clear()
             emit(onEvent, "", "准备安装整合包")
 
-            val modpack = readModpack(zipFile)
+            // 手动打包的多套一层文件夹 zip：安装与读图标都改用剥离顶层文件夹后的临时 zip
+            val workingZip = flattenSingleRootZip(zipFile)?.also { tempZip = it } ?: zipFile
+            val modpack = readModpack(workingZip)
 
             val runName = name ?: modpack.name
             com.verse.explorer.core.log.DownloadLog.modpack(
@@ -169,7 +239,7 @@ private const val TAG = "ModpackInstaller"
             // 已存在（更新/重装）则保留原目录，避免误删用户存档。
             val versionExistedBefore = File(GameConfig.getVersionsDir(gameDir), runName).exists()
             try {
-                installWithExecutor(repo, modpack, zipFile, runName, onEvent)
+                installWithExecutor(repo, modpack, workingZip, runName, onEvent)
             } catch (e: Throwable) {
                 Log.e(TAG, "installWithExecutor failed: ${e.javaClass.name}: ${e.message}", e)
                 cleanupFailedVersion(repo, runName, versionExistedBefore)
@@ -198,7 +268,7 @@ private const val TAG = "ModpackInstaller"
             // 提取整合包作者图标（优先下载阶段取得的项目图标，其次 zip 根目录）到版本目录，
             // 供主页/已安装版本卡片展示
             heapSnapshot("before-icon")
-            saveModpackIcon(zipFile, GameConfig.getVersionsDir(gameDir).resolve(runName), iconFile)
+            saveModpackIcon(workingZip, GameConfig.getVersionsDir(gameDir).resolve(runName), iconFile)
             heapSnapshot("after-icon")
             // 整合包可以通过 overrides 预置渲染器 / 驱动 / 图形 API：
             // 安装完成后读取版本目录里的预置文件，只把这三项写进该版本的独立设置
@@ -219,6 +289,8 @@ private const val TAG = "ModpackInstaller"
             com.verse.explorer.core.log.DownloadLog.modpack(
                 "整合包安装失败: ${e.javaClass.simpleName}: ${e.message}"
             )
+        }.also {
+            runCatching { tempZip?.delete() }
         }
     }
 

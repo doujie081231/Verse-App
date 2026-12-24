@@ -31,6 +31,10 @@ class MicrosoftAuthenticator {
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        // 整次调用硬超时（含 DNS 解析、TLS 握手与读响应体）：旧配置只有 connect/read 超时，
+        // 遇到 DNS 卡住或连接无回包时会一直停在「获取玩家账户信息」转圈，界面永远不报错。
+        .callTimeout(45, TimeUnit.SECONDS)
         .build()
 
     private val gson = Gson()
@@ -170,39 +174,48 @@ class MicrosoftAuthenticator {
                     .build()
 
                 val request = Request.Builder().url(TOKEN_URL).post(body).build()
-                val json = client.newCall(request).execute().use { response ->
-                    parseJson(response.body?.string())
+                var rejected: AuthHttpException? = null
+                client.newCall(request).execute().use { response ->
+                    val rawBody = response.body?.string()
+                    val json = runCatching { parseJson(rawBody) }.getOrDefault(JsonObject())
+                    if (json.get("token_type")?.takeIf { !it.isJsonNull }?.asString == "Bearer") {
+                        Log.i(TAG, "轮询成功（第 $pollTime 次）：收到 Bearer 令牌")
+                        return@withContext TokenResponse(
+                            accessToken = json.get("access_token")?.asString ?: "",
+                            refreshToken = json.get("refresh_token")?.takeIf { !it.isJsonNull }?.asString,
+                            expiresIn = json.get("expires_in")?.asLong ?: 0
+                        )
+                    }
+                    val error = json.get("error")?.takeIf { !it.isJsonNull }?.asString
+                    val desc = json.get("error_description")?.takeIf { !it.isJsonNull }?.asString
+                    when {
+                        error == "authorization_pending" -> {
+                            consecutiveFailures = 0
+                            Log.d(TAG, "轮询 #$pollTime: authorization_pending（等待用户在浏览器授权）")
+                        }
+                        error == "slow_down" -> {
+                            consecutiveFailures = 0
+                            pollingInterval += 1000L
+                            Log.w(TAG, "轮询 #$pollTime: slow_down（服务器要求放慢，间隔调整为 ${pollingInterval / 1000}s）")
+                        }
+                        response.code in 400..499 -> {
+                            // 4xx 是明确拒绝（expired_token / bad_verification_code /
+                            // invalid_grant 等），必须立刻结束并回显错误，不能当成 pending 空转到过期
+                            rejected = AuthHttpException(
+                                httpStatus = response.code,
+                                errorCode = error,
+                                message = "微软授权被拒绝: ${desc?.take(160) ?: error ?: "HTTP ${response.code}"}"
+                            )
+                        }
+                        else -> throw IOException("令牌端点返回 HTTP ${response.code}（非 Bearer）: ${rawBody?.take(160)}")
+                    }
                 }
-                consecutiveFailures = 0
-
-                if (json.get("token_type")?.asString == "Bearer") {
-                    Log.i(TAG, "轮询成功（第 $pollTime 次）：收到 Bearer 令牌")
-                    return@withContext TokenResponse(
-                        accessToken = json.get("access_token")?.asString ?: "",
-                        refreshToken = json.get("refresh_token")?.takeIf { !it.isJsonNull }?.asString,
-                        expiresIn = json.get("expires_in")?.asLong ?: 0
-                    )
-                }
-                Log.d(TAG, "轮询 #$pollTime: 响应非 Bearer（token_type=${json.get("token_type")?.asString}），忽略继续")
+                rejected?.let { throw it }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AuthHttpException) {
-                when (e.errorCode) {
-                    // 服务器正常响应，说明网络可用
-                    "authorization_pending" -> {
-                        consecutiveFailures = 0 // 正常情况，继续轮询
-                        Log.d(TAG, "轮询 #$pollTime: authorization_pending（等待用户在浏览器授权）")
-                    }
-                    "slow_down" -> {
-                        consecutiveFailures = 0
-                        pollingInterval += 1000L
-                        Log.w(TAG, "轮询 #$pollTime: slow_down（服务器要求放慢，间隔调整为 ${pollingInterval / 1000}s）")
-                    }
-                    else -> {
-                        Log.e(TAG, "轮询 #$pollTime 收到致命错误: error=${e.errorCode}, HTTP ${e.httpStatus}, msg=${e.message}")
-                        throw e
-                    }
-                }
+                Log.e(TAG, "轮询 #$pollTime 被令牌端点拒绝: HTTP ${e.httpStatus}, error=${e.errorCode}, msg=${e.message}")
+                throw e
             } catch (e: Exception) {
                 // 轮询期间的临时性错误（网络波动、DNS解析失败、服务器5xx、请求超时等）不应中断整个登录流程
                 // 只要设备码尚未过期，就继续轮询；但网络持续不可用时应提前放弃
@@ -256,7 +269,8 @@ class MicrosoftAuthenticator {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AuthResult(success = false, error = e.message)
+            Log.e(TAG, "认证异常: ${e.javaClass.simpleName}: ${e.message}", e)
+            AuthResult(success = false, error = e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -538,6 +552,7 @@ class MicrosoftAuthenticator {
             }
             val json = parseJson(response.body?.string())
             val id = json.get("id")?.takeIf { !it.isJsonNull }?.asString ?: ""
+            Log.i(TAG, "玩家档案解析: id=${id.take(8)}…, name=${json.get("name")?.takeIf { !it.isJsonNull }?.asString ?: "<空>"}")
             val name = json.get("name")?.takeIf { !it.isJsonNull }?.asString ?: ""
             if (id.isBlank() || name.isBlank()) {
                 throw EmptyProfileException()

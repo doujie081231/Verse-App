@@ -131,6 +131,27 @@ class GameInputHandler(
     private var guiScrollLastY = Float.NaN
     private var guiScrollAccum = 0f
 
+    // GUI 态单指鼠标触控：
+    // 点击模式按下/移动都把指针定位到手指绝对坐标，拖动时按住左键；
+    // 滑动模式长按后按住左键，随手指移动相对移动光标，才拖得动物品栏滑块等控件。
+    private var guiTouchActive = false
+    private var guiTouchPressed = false
+    private var guiTouchDragging = false
+    private var guiTouchLongPress = false
+    private var guiTouchPointerId = -1
+    private var guiTouchDownX = 0f
+    private var guiTouchDownY = 0f
+    private var guiTouchLastX = 0f
+    private var guiTouchLastY = 0f
+    private val guiLongPressRunnable = Runnable {
+        if (guiTouchActive && !guiTouchPressed && !isGrabbing) {
+            guiTouchLongPress = true
+            guiTouchPressed = true
+            sendKeyEvent(MOUSE_LEFT, true)
+            VerseLogger.debug("guiLongPress left down at (${cursorX.toInt()},${cursorY.toInt()})", "TouchDiag")
+        }
+    }
+
     private val clickDownRunnable = Runnable { sendKeyEvent(MOUSE_LEFT, true) }
     private val clickUpRunnable = Runnable { sendKeyEvent(MOUSE_LEFT, false) }
 
@@ -147,8 +168,21 @@ class GameInputHandler(
     }
 
     fun setCursorMode(mode: Int) {
-        isGrabbing = mode == FCLBridge.CursorDisabled
+        val grabbing = mode == FCLBridge.CursorDisabled
+        if (grabbing != isGrabbing) resetGuiTouchState(releaseButton = true)
+        isGrabbing = grabbing
         syncCapturedPointer()
+    }
+
+    /** 清理 GUI 态单指触摸状态（释放长按计时与已按住的左键） */
+    private fun resetGuiTouchState(releaseButton: Boolean) {
+        handler.removeCallbacks(guiLongPressRunnable)
+        if (releaseButton && guiTouchPressed) sendKeyEvent(MOUSE_LEFT, false)
+        guiTouchActive = false
+        guiTouchPressed = false
+        guiTouchDragging = false
+        guiTouchLongPress = false
+        guiTouchPointerId = -1
     }
 
     /** 捕获同步：有实体鼠标时启用指针捕获（相对移动并隐藏系统光标），
@@ -552,6 +586,7 @@ class GameInputHandler(
         // 双指上下滑动 = 滚轮（对齐 FCL `InGUIEventProcessor` 的 Scroller 手势）。
         // 创造模式物品栏、设置列表这类需要滚动的界面，触摸屏没有滚轮键也能滚到底。
         if (event.pointerCount >= 2) {
+            if (guiTouchActive) resetGuiTouchState(releaseButton = true)
             when (event.actionMasked) {
                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> {
                     val y = event.getY(mainIndex)
@@ -577,41 +612,117 @@ class GameInputHandler(
             return
         }
 
+        val x = event.getX(mainIndex).coerceIn(0f, screenWidth.toFloat())
+        val y = event.getY(mainIndex).coerceIn(0f, screenHeight.toFloat())
+        val action = event.actionMasked
         if (MenuSetting.mouseMoveMode == MouseMoveMode.CLICK.id) {
-            // 点哪指哪：按下瞬间就定位并发左键（原先延迟 33ms，点击会落在上一个光标位置，
-            // 表现为「点滑块最上面却往下走」）。抬起立即释放，快速点按也不会丢。
-            setPointer(event.getX(mainIndex), event.getY(mainIndex))
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> sendKeyEvent(MOUSE_LEFT, true)
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> sendKeyEvent(MOUSE_LEFT, false)
-            }
-        } else {
-            // MOVE 相对移动光标（initial + delta × GUI 灵敏度），UP 仅 tap（≤100ms 且 ≤10px）点击
-            when (event.actionMasked) {
+            // 点击控制：
+            // 按下/移动均把指针放到手指绝对坐标；移动即按住左键（拖动滑块时按住不放），
+            // 抬起没拖动过则原地左键单击。旧实现 MOVE 不更新指针，滑块完全拖不动。
+            when (action) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = event.getX(mainIndex)
-                    downY = event.getY(mainIndex)
-                    downTime = System.currentTimeMillis()
-                    initialX = cursorX
-                    initialY = cursorY
+                    guiTouchActive = true
+                    guiTouchPointerId = event.getPointerId(mainIndex)
+                    guiTouchPressed = false
+                    guiTouchDragging = false
+                    guiTouchLongPress = false
+                    setPointer(x, y)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val deltaX = (event.getX(mainIndex) - downX) * MenuSetting.mouseSensitivityCursor.toFloat()
-                    val deltaY = (event.getY(mainIndex) - downY) * MenuSetting.mouseSensitivityCursor.toFloat()
-                    val targetX = (initialX + deltaX).coerceIn(0f, screenWidth.toFloat())
-                    val targetY = (initialY + deltaY).coerceIn(0f, screenHeight.toFloat())
-                    setPointer(targetX, targetY)
+                    if (!guiTouchActive) {
+                        guiTouchActive = true
+                        guiTouchPointerId = event.getPointerId(mainIndex)
+                    }
+                    // 先按下再移动（拖动开始时在当前位置按住左键，再跟随手指）
+                    if (!guiTouchLongPress) {
+                        guiTouchLongPress = true
+                        guiTouchDragging = true
+                        guiTouchPressed = true
+                        sendKeyEvent(MOUSE_LEFT, true)
+                    }
+                    setPointer(x, y)
                 }
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
-                    if (System.currentTimeMillis() - downTime <= TAP_MAX_TIME
-                        && kotlin.math.abs(event.getX(mainIndex) - downX) <= TAP_MAX_DIST
-                        && kotlin.math.abs(event.getY(mainIndex) - downY) <= TAP_MAX_DIST
-                    ) {
+                MotionEvent.ACTION_UP -> {
+                    setPointer(x, y)
+                    if (guiTouchLongPress) {
+                        if (guiTouchPressed) {
+                            sendKeyEvent(MOUSE_LEFT, false)
+                            guiTouchPressed = false
+                        }
+                    } else {
                         sendKeyEvent(MOUSE_LEFT, true)
                         sendKeyEvent(MOUSE_LEFT, false)
                     }
-                    pointerId = null
+                    resetGuiTouchState(releaseButton = false)
                 }
+                MotionEvent.ACTION_CANCEL -> resetGuiTouchState(releaseButton = true)
+            }
+        } else {
+            // 滑动控制：
+            // 长按后按住左键并随手指相对移动光标（可拖动滑块），未长按拖动则只移动光标，
+            // 轻点不动则原地左键单击。
+            val slop = (context?.let {
+                android.view.ViewConfiguration.get(it).scaledTouchSlop.toFloat()
+            } ?: (8f * (context?.resources?.displayMetrics?.density ?: 2f)))
+            when (action) {
+                MotionEvent.ACTION_DOWN -> {
+                    guiTouchActive = true
+                    guiTouchPointerId = event.getPointerId(mainIndex)
+                    guiTouchDownX = x
+                    guiTouchDownY = y
+                    guiTouchLastX = x
+                    guiTouchLastY = y
+                    guiTouchPressed = false
+                    guiTouchDragging = false
+                    guiTouchLongPress = false
+                    handler.removeCallbacks(guiLongPressRunnable)
+                    handler.postDelayed(guiLongPressRunnable, MenuSetting.mouseLongPressDelay.toLong())
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!guiTouchActive) {
+                        guiTouchActive = true
+                        guiTouchPointerId = event.getPointerId(mainIndex)
+                        guiTouchDownX = x
+                        guiTouchDownY = y
+                        guiTouchLastX = x
+                        guiTouchLastY = y
+                        guiTouchPressed = false
+                        guiTouchDragging = false
+                        guiTouchLongPress = false
+                        handler.postDelayed(guiLongPressRunnable, MenuSetting.mouseLongPressDelay.toLong())
+                    }
+                    val moved = kotlin.math.hypot(
+                        (x - guiTouchDownX).toDouble(),
+                        (y - guiTouchDownY).toDouble()
+                    )
+                    if (moved > slop.toDouble() && !guiTouchDragging) {
+                        guiTouchDragging = true
+                        if (!guiTouchLongPress) handler.removeCallbacks(guiLongPressRunnable)
+                    }
+                    if (guiTouchDragging || guiTouchLongPress) {
+                        val sens = MenuSetting.mouseSensitivityCursor.toFloat()
+                        val dx = (x - guiTouchLastX) * sens
+                        val dy = (y - guiTouchLastY) * sens
+                        setPointer(
+                            (cursorX + dx).coerceIn(0f, screenWidth.toFloat()),
+                            (cursorY + dy).coerceIn(0f, screenHeight.toFloat())
+                        )
+                    }
+                    guiTouchLastX = x
+                    guiTouchLastY = y
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (guiTouchLongPress) {
+                        resetGuiTouchState(releaseButton = true)
+                    } else {
+                        if (!guiTouchDragging) {
+                            sendKeyEvent(MOUSE_LEFT, true)
+                            sendKeyEvent(MOUSE_LEFT, false)
+                        }
+                        resetGuiTouchState(releaseButton = false)
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> resetGuiTouchState(releaseButton = true)
             }
         }
     }

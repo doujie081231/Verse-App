@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +50,7 @@ import com.verse.explorer.app.BuildConfig
 import com.verse.explorer.core.data.SettingsRepository
 import com.verse.explorer.app.data.MousePointerSetting
 import com.verse.explorer.app.data.UpdateChecker
+import com.verse.explorer.app.util.MemoryLimits
 import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.RoseLoader
@@ -75,6 +77,8 @@ import com.verse.explorer.app.ui.theme.paletteSwatch
 import com.materialkolor.PaletteStyle
 import com.tungsten.fcl.setting.MenuSetting
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.kdt.pojavlaunch.Tools
@@ -85,6 +89,7 @@ import net.kdt.pojavlaunch.prefs.LauncherPreferences
 fun SettingsScreen(navController: NavHostController) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val settingsRepo = SettingsRepository
+    val maxSafeMemoryMb = remember { MemoryLimits.maxMemoryForSettings(context) }
     // 控制栏设置（windowScale 渲染比例等）持久化到 menu_setting.json；init 幂等，先于 GameActivity 初始化
     MenuSetting.init(context.filesDir)
     // 鼠标指针自定义图片与热点的持久化目录（幂等）
@@ -115,7 +120,9 @@ fun SettingsScreen(navController: NavHostController) {
     val pages = listOf("启动设置", "个性化", "触控布局", "控制设置", "手柄设置", "关于")
     var renderScale by remember { mutableIntStateOf((MenuSetting.windowScale * 100).toInt().coerceIn(25, 300)) }
     // 保留的原有状态变量
-    var maxMemory by remember { mutableFloatStateOf(settingsRepo.getMaxMemory().toFloat()) }
+    var maxMemory by remember {
+        mutableFloatStateOf(settingsRepo.getMaxMemory().coerceIn(256, maxSafeMemoryMb).toFloat())
+    }
     var minMemory by remember { mutableFloatStateOf(settingsRepo.getMinMemory().toFloat()) }
     var gcType by remember { mutableStateOf(settingsRepo.getGcType()) }
     var customJvmArgs by remember { mutableStateOf(settingsRepo.getCustomJvmArgs()) }
@@ -266,10 +273,10 @@ fun SettingsScreen(navController: NavHostController) {
         }
     }
 
-    fun saveAll() {
+    fun persistAll(silent: Boolean = false) {
         settingsRepo.apply {
-            setMaxMemory(maxMemory.toInt())
-            setMinMemory(minMemory.toInt())
+            setMaxMemory(maxMemory.toInt().coerceIn(256, maxSafeMemoryMb))
+            setMinMemory(minMemory.toInt().coerceIn(128, maxSafeMemoryMb))
             setGcType(gcType)
             setCustomJvmArgs(customJvmArgs)
             setRenderer(renderer)
@@ -289,14 +296,43 @@ fun SettingsScreen(navController: NavHostController) {
             setLauncherVisibility(launcherVisibility)
             setThemeColor(themeColor)
         }
-        MenuSetting.windowScale = renderScale.coerceIn(25, 300) / 100.0
-        MenuSetting.notifyChange(MenuSetting.Key.WINDOW_SCALE)
-        Toast.makeText(context, "设置已保存", Toast.LENGTH_SHORT).show()
+        val targetScale = renderScale.coerceIn(25, 300) / 100.0
+        if (MenuSetting.windowScale != targetScale) {
+            MenuSetting.windowScale = targetScale
+            MenuSetting.notifyChange(MenuSetting.Key.WINDOW_SCALE)
+        }
+        if (!silent) Toast.makeText(context, "设置已保存", Toast.LENGTH_SHORT).show()
+    }
+
+    fun saveAll() = persistAll(silent = false)
+
+    // 改动即自动保存（设置项实时持久化）：观察原先只在「保存设置」时提交的字段，
+    // 300ms 防抖后落盘；离开页面时立即落盘，避免改完马上返回丢掉最后一项。
+    LaunchedEffect(Unit) {
+        var first = true
+        snapshotFlow {
+            listOf(
+                maxMemory, minMemory, gcType, customJvmArgs, renderer, launchMethod,
+                gameWidth, gameHeight, fullscreen, ignoreNotch, downloadSource, javaVersion,
+                language, keepScreenOn, showFps, autoSetChinese, debugMode, windowTitle,
+                launcherVisibility, themeColor, renderScale
+            )
+        }.collectLatest {
+            if (first) {
+                first = false
+                return@collectLatest
+            }
+            delay(300)
+            persistAll(silent = true)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { persistAll(silent = true) }
     }
 
     fun resetAll() {
         settingsRepo.resetToDefaults()
-        maxMemory = 2048f; minMemory = 512f; gcType = "G1GC"
+        maxMemory = minOf(2048, maxSafeMemoryMb).toFloat(); minMemory = 512f; gcType = "G1GC"
         customJvmArgs = ""; renderer = "nggl4es"; launchMethod = "pojav"
         gameWidth = "854"; gameHeight = "480"; fullscreen = false
         ignoreNotch = false
@@ -737,15 +773,16 @@ fun SettingsScreen(navController: NavHostController) {
                                     color = VerseColors.PcTextSecondary
                                 )
                                 Spacer(Modifier.height(4.dp))
+                                val shownMaxMb = maxMemory.toInt().coerceIn(256, maxSafeMemoryMb)
                                 Text(
-                                    "最大内存: ${maxMemory.toInt() / 1024}GB",
+                                    "最大内存: ${formatMemoryMb(shownMaxMb)}（设备安全上限 ${formatMemoryMb(maxSafeMemoryMb)}）",
                                     fontSize = 11.sp,
                                     color = VerseColors.PcTextMuted
                                 )
                                 Slider(
-                                    value = maxMemory,
-                                    onValueChange = { maxMemory = it },
-                                    valueRange = 2048f..12288f,
+                                    value = shownMaxMb.toFloat(),
+                                    onValueChange = { maxMemory = it.coerceIn(256f, maxSafeMemoryMb.toFloat()) },
+                                    valueRange = 256f..maxSafeMemoryMb.toFloat(),
                                     colors = SliderDefaults.colors(
                                         thumbColor = VerseColors.PcAccent,
                                         activeTrackColor = VerseColors.PcAccent,
@@ -756,14 +793,14 @@ fun SettingsScreen(navController: NavHostController) {
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("2GB", fontSize = 11.sp, color = VerseColors.PcTextMuted)
+                                    Text("256MB", fontSize = 11.sp, color = VerseColors.PcTextMuted)
                                     Text(
-                                        "${maxMemory.toInt() / 1024}GB",
+                                        formatMemoryMb(shownMaxMb),
                                         fontSize = 13.sp,
                                         color = VerseColors.PcAccent,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                    Text("12GB", fontSize = 11.sp, color = VerseColors.PcTextMuted)
+                                    Text(formatMemoryMb(maxSafeMemoryMb), fontSize = 11.sp, color = VerseColors.PcTextMuted)
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
@@ -1469,18 +1506,15 @@ fun SettingsScreen(navController: NavHostController) {
                 }
             }
 
-            // 保存设置按钮（关于页为纯展示信息，不提供保存操作；控制设置/手柄设置各项即时生效并持久化）
+            // 设置项改动即自动保存，无需滑到底部点保存（关于页为纯展示信息）
             if (displayedPage != 5) item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    PcButton(
-                        text = "保存设置",
-                        onClick = { saveAll() },
-                        variant = PcButtonVariant.PRIMARY
-                    )
-                }
+                Text(
+                    "设置改动会自动保存",
+                    fontSize = 11.sp,
+                    color = VerseColors.PcTextMuted,
+                    modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End
+                )
             }
 
             item { Spacer(Modifier.height(20.dp)) }
@@ -1684,4 +1718,12 @@ private fun GameStorageSection() {
             )
         }
     }
+}
+
+
+/** 内存大小展示：整 GB 显示 GB，否则显示 MB 或一位小数的 GB */
+private fun formatMemoryMb(mb: Int): String = when {
+    mb >= 1024 && mb % 1024 == 0 -> "${mb / 1024}GB"
+    mb >= 1024 -> "%.1fGB".format(mb / 1024f)
+    else -> "${mb}MB"
 }

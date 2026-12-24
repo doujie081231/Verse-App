@@ -101,6 +101,7 @@ internal fun AddAccountSheet(
         when (val state = msaLoginState) {
             is MicrosoftLoginState.Polling -> {
                 step = 2
+                isAuthenticating = true
                 authStatus = if (state.useSystemBrowser) {
                     "请在系统浏览器中完成授权，完成后会自动返回"
                 } else {
@@ -109,6 +110,9 @@ internal fun AddAccountSheet(
             }
             is MicrosoftLoginState.Authenticating -> {
                 step = 2
+                // 弹窗若在认证过程中被重建（remember 丢失），这里补回进行中状态，
+                // 否则界面会退回「上一步」按钮且无法取消（截图反馈卡在获取玩家账户信息）
+                isAuthenticating = true
                 authStatus = when (state.status) {
                     AsyncStatus.GETTING_ACCESS_TOKEN -> "获取访问令牌"
                     AsyncStatus.GETTING_XBL_TOKEN -> "获取 XBL 令牌"
@@ -123,6 +127,7 @@ internal fun AddAccountSheet(
                 onDismiss()
             }
             is MicrosoftLoginState.Failed -> {
+                authStatus = ""
                 authError = formatMicrosoftError(
                     AuthResult(
                         success = false,

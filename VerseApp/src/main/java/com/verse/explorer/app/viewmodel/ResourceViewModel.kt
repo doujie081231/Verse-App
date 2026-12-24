@@ -20,8 +20,8 @@ data class ResourceUiState(
     val searchQuery: String = "",
     val currentPage: Int = 0,
     val totalHits: Int = 0,
-    // 「自动」= 按当前实例的版本与加载器筛选（仅模组页默认开启）；
-    // 「全部」= 不筛选
+    // 「自动」= 按当前实例的版本与加载器筛选（用户主动选择时生效）；
+    // 「全部」= 不筛选（默认，避免默认「自动」把大量兼容模组过滤掉误导新玩家）
     val selectedLoader: String = "全部",
     val selectedVersion: String = "全部",
     val selectedSource: String = ""  // "" = 全部, "modrinth", "curseforge"
@@ -37,12 +37,12 @@ class ResourceViewModel(
         useMirror = SettingsRepository.getDownloadSource() != "mojang"
     )
 
-    // 「自动」只在模组页有意义（有 ModFilterResolver 提供实例版本/加载器）；
-    // 整合包/材质包/光影页没有解析器，默认保持「全部」，避免下拉显示一个选不中的值
+    // 资源搜索默认不筛选（全部），「自动」仍可在下拉中手动选择（模组页按当前实例
+    // 的版本与加载器过滤）；避免新玩家一进来看到被默认筛掉大半的列表
     private val _uiState = MutableStateFlow(
         ResourceUiState(
-            selectedLoader = if (projectType == "mod") "自动" else "全部",
-            selectedVersion = if (projectType == "mod") "自动" else "全部",
+            selectedLoader = "全部",
+            selectedVersion = "全部",
             // 地图（世界）只有 CurseForge 提供下载源，Modrinth 没有对应类型
             selectedSource = if (projectType == "world") "curseforge" else ""
         )

@@ -14,6 +14,7 @@ import com.verse.explorer.app.device.normalizeMcVersion
 import com.verse.explorer.app.device.supportFor
 import com.verse.explorer.app.ui.VerseLogger
 import com.verse.explorer.app.ui.game.GameActivity
+import com.verse.explorer.app.util.MemoryLimits
 import com.verse.explorer.launcher.renderer.RendererManager
 import com.verse.explorer.core.config.GameConfig
 import com.verse.explorer.core.java.JavaRuntime
@@ -265,16 +266,26 @@ class GameLaunchController(private val context: Context) {
                 val verSettings = VersionSettingsRepository(context).getVersionSettings(version.id)
                 val verIndependent = !verSettings.usesGlobal
 
-                val maxMemory = if (verIndependent && !verSettings.autoMemory && verSettings.maxMemory > 0) {
+                val requestedMaxMemory = if (verIndependent && !verSettings.autoMemory && verSettings.maxMemory > 0) {
                     verSettings.maxMemory
                 } else {
                     resolveLaunchMaxMemory(settingsRepo.getMaxMemory(), settingsRepo.getMinMemory())
                 }
-                val minMemory = if (verIndependent && !verSettings.autoMemory && verSettings.minMemory > 0) {
+                // 按设备总内存为系统预留一部分，内存设置不能超过安全上限
+                // （把 12GB 等上限直接当 -Xmx 发给 JVM，世界生成时会把整机内存吃满被系统直接杀掉进程）
+                val safeMaxMemory = MemoryLimits.maxMemoryForSettings(context)
+                val maxMemory = requestedMaxMemory.coerceAtMost(safeMaxMemory)
+                if (requestedMaxMemory > safeMaxMemory) {
+                    VerseLogger.warn(
+                        "最大内存 ${requestedMaxMemory}M 超过设备安全上限 ${safeMaxMemory}M，已按 ${maxMemory}M 启动（为系统预留内存）",
+                        "LaunchController"
+                    )
+                }
+                val minMemory = (if (verIndependent && !verSettings.autoMemory && verSettings.minMemory > 0) {
                     verSettings.minMemory
                 } else {
                     settingsRepo.getMinMemory()
-                }
+                }).coerceAtMost(maxMemory)
                 val gcType = settingsRepo.getGcType()
                 val renderer = resolveRendererForVersion(
                     resolveMinecraftVersionForJudgement(version.id),

@@ -146,13 +146,19 @@ class AccountsViewModel(application: Application) : AndroidViewModel(application
             try {
                 val token = msAuth.awaitDeviceAuth(deviceCode)
                 VerseLogger.info("微软登录：设备码授权成功，进入完整认证链", "MsaLogin")
+                VerseLogger.info("微软登录：设备码授权完成，开始 XBL/XSTS/Minecraft 认证链", "MsaLogin")
                 val result = msAuth.authenticate(token.accessToken, token.refreshToken) { status ->
                     mainHandler.post {
                         VerseLogger.info("微软登录：认证进度 ${status.name}", "MsaLogin")
                         _microsoftLoginState.value = MicrosoftLoginState.Authenticating(status)
                     }
                 }
+                VerseLogger.info(
+                    "微软登录：认证链完成 success=${result.success}, user=${result.account?.username ?: "<空>"}, error=${result.error ?: "<无>"}",
+                    "MsaLogin"
+                )
                 if (result.success && result.account != null) {
+                    VerseLogger.info("微软登录：开始保存账号到数据库 ${result.account!!.username}", "MsaLogin")
                     val saved = saveMicrosoftAccount(result.account!!)
                     VerseLogger.info("微软登录：认证成功，保存账号 ${saved.username} (uuid=${saved.uuid})", "MsaLogin")
                     _microsoftLoginState.value = MicrosoftLoginState.Success(saved)
