@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,10 +30,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.verse.explorer.app.player.PlayerSkinLoader
 import com.verse.explorer.app.ui.HomeAvatar
 import com.verse.explorer.app.ui.LoaderBadge
 import com.verse.explorer.app.ui.VersionIcon
@@ -67,9 +70,24 @@ val LocalHomeHub = staticCompositionLocalOf { HomeHubState() }
 @Composable
 fun CardState.AccountCardContent() {
     val hub = LocalHomeHub.current
+    val context = LocalContext.current
     val currentInteraction by rememberUpdatedCardInteraction()
     val account = hub.account
-    val showModel = hub.accountModelShown && account != null
+    // 首帧优先同步命中内存/本地皮肤（ZL2 的优先读本地策略），加载期间保持 2D 头像，
+    // 皮肤就绪后再淡入 3D 模型，避免先用默认史蒂夫模型闪一下
+    val skinBytes by produceState<ByteArray?>(
+        initialValue = PlayerSkinLoader.peekSkin(context, account),
+        account?.id, account?.skinFile, account?.skinUrl, account?.type, account?.uuid
+    ) {
+        value = PlayerSkinLoader.loadSkin(context, account)
+    }
+    val capeBytes by produceState<ByteArray?>(
+        initialValue = PlayerSkinLoader.peekCape(context, account),
+        account?.id, account?.capeUrl
+    ) {
+        value = PlayerSkinLoader.loadCape(context, account)
+    }
+    val showModel = hub.accountModelShown && account != null && skinBytes != null
     val modelProgress by animateFloatAsState(
         targetValue = if (showModel) 1f else 0f,
         animationSpec = spring(
@@ -122,6 +140,8 @@ fun CardState.AccountCardContent() {
             ) {
                 AccountModelContent(
                     account = account,
+                    skinBytes = skinBytes,
+                    capeBytes = capeBytes,
                     dragYaw = showModel && interaction == CardInteraction.Idle
                 )
             }

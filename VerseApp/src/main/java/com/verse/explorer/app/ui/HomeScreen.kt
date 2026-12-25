@@ -36,10 +36,12 @@ import androidx.navigation.compose.rememberNavController
 import com.verse.explorer.core.data.SettingsRepository
 import com.verse.explorer.app.launch.GameLaunchController
 import com.verse.explorer.app.launch.LaunchPhase
+import com.verse.explorer.app.player.PlayerSkinLoader
 import com.verse.explorer.app.ui.components.AccountAvatar
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
 import com.verse.explorer.app.ui.components.PcLaunchOverlay
+import com.verse.explorer.app.ui.home.HomeGridStore
 import com.verse.explorer.app.ui.home.HomeHubState
 import com.verse.explorer.app.ui.home.HomeVersionActions
 import com.verse.explorer.app.ui.home.LocalHomeHub
@@ -76,8 +78,8 @@ fun HomeScreen(
     var selectedVersionId by remember { mutableStateOf<String?>(settingsLastVersion()) }
     var selectedAccount by remember { mutableStateOf<com.verse.explorer.core.account.Account?>(null) }
     var runningInstance by remember { mutableStateOf<RunningGame?>(null) }
-    // 头像卡片形态：false 为 2D 头像，true 为 3D 模型（双击头像切换）
-    var accountModelShown by rememberSaveable { mutableStateOf(false) }
+    // 头像卡片形态：false 为 2D 头像，true 为 3D 模型（双击头像切换，持久化到主页偏好）
+    var accountModelShown by remember { mutableStateOf(HomeGridStore.isAccountModelShown(context)) }
 
     // 启动流程状态 -> 运行中卡片
     LaunchedEffect(launchState.phase) {
@@ -101,6 +103,12 @@ fun HomeScreen(
         val vm = AccountsViewModel(context.applicationContext as android.app.Application)
         vm.loadAccounts()
         vm.selectedAccount.collect { selectedAccount = it }
+    }
+
+    // 2D 头像展示期间后台预加载皮肤与披风（对齐 ZL2 优先读本地皮肤），
+    // 双击切 3D 模型时直接命中内存缓存，不再先闪默认史蒂夫模型
+    LaunchedEffect(selectedAccount?.id, selectedAccount?.skinFile, selectedAccount?.skinUrl, selectedAccount?.type, selectedAccount?.uuid) {
+        selectedAccount?.let { PlayerSkinLoader.preload(context, it) }
     }
 
     // 版本列表加载(返回主页时重新加载,并同步版本管理页修改的 last_version)
@@ -201,7 +209,10 @@ fun HomeScreen(
             onOpenVersions = { navController.navigate("installed_versions") },
             onLaunch = { launchSafely(selectedVersionId) },
             onToggleAccountModel = {
-                if (selectedAccount != null) accountModelShown = !accountModelShown
+                if (selectedAccount != null) {
+                    accountModelShown = !accountModelShown
+                    HomeGridStore.setAccountModelShown(context, accountModelShown)
+                }
             }
         )
         CompositionLocalProvider(

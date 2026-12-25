@@ -33,6 +33,8 @@ object HomeGridStore {
     // v6：改键名丢弃既有快照。旧快照里的固定功能卡片按「贴顶」行位置持久化，
     // 改为按可视高度垂直居中播种后需重新播种才能生效。
     private const val KEY_LAYOUT = "homeCardLayout_v6"
+    /** 主页头像卡片是否展示 3D 玩家模型（双击头像切换，重启后保持） */
+    private const val KEY_ACCOUNT_MODEL_SHOWN = "accountModelShown"
 
     private val gson = Gson()
 
@@ -68,6 +70,17 @@ object HomeGridStore {
     fun clear(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().remove(KEY_LAYOUT).apply()
+    }
+
+    /** 主页头像卡片是否展示 3D 模型（持久化，重启软件后保持） */
+    fun isAccountModelShown(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ACCOUNT_MODEL_SHOWN, false)
+
+    /** 保存主页头像卡片 2D/3D 形态 */
+    fun setAccountModelShown(context: Context, shown: Boolean) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ACCOUNT_MODEL_SHOWN, shown).apply()
     }
 
     /** 重置主页布局：清空快照并通知主页重新播种 */
