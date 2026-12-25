@@ -76,9 +76,13 @@ object TerracottaController {
     fun initialize(context: Context) {
         if (initialized) return
         try {
+            // 与 FCL 一致：原生层的 VPN 回调不在主线程，必须切回 UI 线程再走
+            // VpnService.prepare / ActivityResultLauncher（后台线程调用 launcher 会直接抛异常崩溃）
             nativeMetadata = TerracottaAndroidAPI.initialize(context) {
-                startTerracottaVpn(context)
-                notificationUpdatesActive = true
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    startTerracottaVpn(context)
+                    notificationUpdatesActive = true
+                }
             }
             initialized = true
             VerseLogger.info("陶瓦联机初始化成功", TAG)

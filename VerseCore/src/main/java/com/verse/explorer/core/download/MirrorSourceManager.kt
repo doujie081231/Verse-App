@@ -81,9 +81,14 @@ object MirrorSourceManager {
      */
     fun getMirrorUrls(source: String, originalUrl: String): List<String> {
         if (originalUrl.isBlank()) return listOf(originalUrl)
-        if (source == "mojang") return listOf(originalUrl)
+        // 版本 JSON 从镜像获取时，里面的库/资源链接已被镜像改写为镜像域名；
+        // 若不还原成官方地址，镜像回退链只能得到「单个镜像源」，镜像缺文件（403/404）
+        // 时永远无法回退官方/阿里云（官网反馈 1.8.3：库文件批量「所有镜像均不可用」）。
+        // 对齐 FCL：每个文件都应能按官方 URL 生成所有候选源。
+        val officialUrl = toOfficialUrl(originalUrl)
+        if (source == "mojang") return listOf(officialUrl, originalUrl).distinct()
 
-        val bmclapiUrl = applyMirror(originalUrl, MOJANG_TO_BMCLAPI)
+        val bmclapiUrl = applyMirror(officialUrl, MOJANG_TO_BMCLAPI)
         // BMCLAPI 会把文件 302 到各地 CDN 节点，个别节点在部分运营商网络下不可达
         // （实测 26.3 的 jtracy 在移动网络下跳转到境外节点后连接超时，
         //  官方源又极慢，导致"所有镜像均不可用"）。
@@ -93,20 +98,44 @@ object MirrorSourceManager {
             "https://bmclapi2.bangbang93.com",
             "https://bmclapi.bangbang93.com"
         )
-        val aliyunUrl = applyMirror(originalUrl, LIBRARIES_TO_ALIYUN)
-        val resourceUrl = applyResourceMirror(originalUrl)
+        val aliyunUrl = applyMirror(officialUrl, LIBRARIES_TO_ALIYUN)
+        val resourceUrl = applyResourceMirror(officialUrl)
 
         val mirrorUrls = mutableListOf<String>()
-        if (bmclapiUrl != originalUrl) mirrorUrls.add(bmclapiUrl)
+        if (bmclapiUrl != officialUrl) mirrorUrls.add(bmclapiUrl)
         if (bmclapiAltUrl != bmclapiUrl && bmclapiAltUrl !in mirrorUrls) mirrorUrls.add(bmclapiAltUrl)
-        if (aliyunUrl != originalUrl && aliyunUrl !in mirrorUrls) mirrorUrls.add(aliyunUrl)
-        if (resourceUrl != originalUrl && resourceUrl !in mirrorUrls) mirrorUrls.add(resourceUrl)
+        if (aliyunUrl != officialUrl && aliyunUrl !in mirrorUrls) mirrorUrls.add(aliyunUrl)
+        if (resourceUrl != officialUrl && resourceUrl !in mirrorUrls) mirrorUrls.add(resourceUrl)
 
-        if (mirrorUrls.isEmpty()) return listOf(originalUrl)
+        if (mirrorUrls.isEmpty()) return listOf(officialUrl, originalUrl).distinct()
 
         return when (source) {
-            "official" -> listOf(originalUrl) + mirrorUrls
-            else -> mirrorUrls + listOf(originalUrl)
+            "official" -> (listOf(officialUrl) + mirrorUrls + originalUrl).distinct()
+            else -> (mirrorUrls + listOf(officialUrl, originalUrl)).distinct()
+        }
+    }
+
+    /**
+     * 把 BMCLAPI 改写后的 URL 还原为官方地址（FCL BMCLAPIDownloadProvider 的逆映射）。
+     *
+     * 版本 JSON 由 BMCLAPI 下发时，client/libraries/assetIndex 的 URL 都被替换成
+     * `bmclapi2.bangbang93.com/...`；只能按路径规则还原的才还原，其余原样返回。
+     */
+    private fun toOfficialUrl(url: String): String {
+        val hosts = listOf(
+            "https://bmclapi2.bangbang93.com",
+            "https://bmclapi.bangbang93.com"
+        )
+        val base = hosts.firstOrNull { url.startsWith(it) } ?: return url
+        val path = url.removePrefix(base)
+        return when {
+            path.startsWith("/maven/") ->
+                "https://libraries.minecraft.net/" + path.removePrefix("/maven/")
+            path.startsWith("/assets/") ->
+                "https://resources.download.minecraft.net/" + path.removePrefix("/assets/")
+            path == "/mc/game/version_manifest.json" || path == "/mc/game/version_manifest_v2.json" ->
+                "https://piston-meta.mojang.com$path"
+            else -> url
         }
     }
 
@@ -140,10 +169,18 @@ object MirrorSourceManager {
 
     fun getAssetCandidateUrls(source: String, originalUrl: String): List<String> {
         if (originalUrl.isBlank()) return listOf(originalUrl)
-        if (source == "official" || source == "mojang") return listOf(originalUrl)
-        val mirror = applyMirror(originalUrl, MOJANG_TO_BMCLAPI)
-        if (mirror == originalUrl) return listOf(originalUrl)
-        return if (source == "bmclapi") listOf(mirror, originalUrl) else listOf(originalUrl, mirror)
+        // 镜像下发的资源 JSON 可能已是镜像域名，先还原官方地址再生成候选链
+        val officialUrl = toOfficialUrl(originalUrl)
+        val mirror = applyMirror(officialUrl, MOJANG_TO_BMCLAPI)
+        if (source == "official" || source == "mojang") {
+            return listOf(officialUrl, originalUrl).distinct()
+        }
+        if (mirror == officialUrl) return listOf(officialUrl, originalUrl).distinct()
+        return if (source == "bmclapi") {
+            listOf(mirror, officialUrl, originalUrl).distinct()
+        } else {
+            listOf(officialUrl, mirror, originalUrl).distinct()
+        }
     }
 
     /** 资源 CDN 镜像：命中即返回替换后的 URL（各映射互斥，取首个命中） */

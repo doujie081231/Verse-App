@@ -3,26 +3,26 @@ package com.verse.explorer.core.download
 import android.content.Context
 import android.util.Log
 import com.verse.explorer.core.util.FileUtils
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import java.io.RandomAccessFile
+import java.net.ConnectException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -62,8 +62,9 @@ class SmartDownloadClient(
             okhttp3.ConnectionPool(128, 5, TimeUnit.MINUTES)
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            // 与 ZL2 Fetcher 对齐：连接/读取均 10s，单源最多重试 5 次、4xx 立即换源
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .connectionPool(sharedConnectionPool)
             // 下载链路固定 HTTP/1.1：部分镜像/CDN 的 h2 协商会失败，
@@ -78,9 +79,6 @@ class SmartDownloadClient(
             .dns(ipv4Only())
             .retryOnConnectionFailure(true)
             .build()
-
-        /** 单源探测（probe）最大等待：快速剔除死源，避免拖住整个测速阶段 */
-        private const val PROBE_TIMEOUT_MS = 3_000L
 
         /**
          * 设备处于 IPv6 无出站路由环境（如模拟器 fec0:: 黑洞、校园网某类 IPv6 半联通）时，
@@ -111,18 +109,6 @@ class SmartDownloadClient(
             }
         }
 
-        /** 小文件竞速阈值：≤1MB */
-        private const val RACE_FILE_SIZE_THRESHOLD = 1L * 1024 * 1024
-
-        /** 分块下载阈值：>5MB */
-        private const val CHUNKED_FILE_SIZE_THRESHOLD = 5L * 1024 * 1024
-
-        /** 分块大小下限：每个分块至少 1MB */
-        private const val MIN_CHUNK_SIZE = 1L * 1024 * 1024
-
-        /** 分块数量上限 */
-        private const val MAX_CHUNKS = 8
-
         /**
          * 低速检测阈值：64KB/s（15s 窗口）
          *
@@ -143,11 +129,14 @@ class SmartDownloadClient(
         /** 镜像熔断时长：60s */
         private const val MIRROR_CIRCUIT_BREAK_MS = 60_000L
 
-        /** 单个候选源的重试次数 */
+        /** 单个候选源的重试次数（对齐 ZL2 Fetcher.DEFAULT_RETRY） */
         private const val SOURCE_RETRY = 5
 
-        /** 单源重试间隔 */
+        /** 单源重试间隔（对齐 ZL2 Fetcher.RETRY_BACKOFF_MILLIS） */
         private const val RETRY_BACKOFF_MS = 200L
+
+        /** 源不可达标记有效期（对齐 ZL2 Fetcher.UNREACHABLE_TTL_MILLIS） */
+        private const val UNREACHABLE_TTL_MS = 300_000L
     }
 
     /** 进度回调 */
@@ -229,12 +218,11 @@ class SmartDownloadClient(
                 "开始: ${targetFile.name} (${if (knownSize > 0) "${knownSize / 1024}KB" else "大小未知"}, ${urls.size} 源)"
             )
 
-            // 大文件（已知大小 >5MB）才走分块；其他全部顺序镜像列表，跳过 probe 开销
-            val result = if (knownSize > CHUNKED_FILE_SIZE_THRESHOLD && urls.size > 1) {
-                downloadChunkedWithProbing(urls, targetFile, expectSha1, knownSize, isCancelled, onProgress)
-            } else {
-                downloadWithMirrorFallback(urls, targetFile, expectSha1, isCancelled, onProgress)
-            }
+            // 与 ZL2 Fetcher 对齐：不做分块并发，所有文件统一按候选源顺序单流下载。
+            // 旧版对 >5MB 文件走 8 分块并发，但镜像节点不保证支持 Range：返回 200 时
+            // 每个分块都会重下整文件（8 倍流量 + 连接互相抢速），且分块路径没有低速换源，
+            // 表现为 41MB 客户端 jar 长期卡在 10% 不动（官网反馈 1.8.3）。
+            val result = downloadWithMirrorFallback(urls, targetFile, expectSha1, isCancelled, onProgress)
 
             if (isCancelled()) throw CancelledException()
 
@@ -284,360 +272,6 @@ class SmartDownloadClient(
         }
     }
 
-    private suspend fun probeFileSize(urls: List<String>): Long {
-        if (urls.isEmpty()) return -1L
-
-        // 对齐 probeMirrorsParallel：窗口超时收集，不被死源 DNS 解析拖住
-        val sizes = java.util.concurrent.ConcurrentHashMap<String, Long>()
-        val start = System.currentTimeMillis()
-
-        urls.forEach { url ->
-            scope.launch {
-                var size = -1L
-                try {
-                    val request = Request.Builder().url(url)
-                        .header("User-Agent", "VerseExplorerX/1.0")
-                        .header("Range", "bytes=0-0")
-                        .build()
-                    withTimeout(PROBE_TIMEOUT_MS) {
-                        httpClient.newCall(request).execute().use { response ->
-                            val contentRange = response.header("Content-Range")
-                            size = if (contentRange != null) {
-                                val match = Regex("""/(\d+)""").find(contentRange)
-                                match?.groupValues?.get(1)?.toLongOrNull() ?: -1L
-                            } else {
-                                response.header("Content-Length")?.toLongOrNull() ?: -1L
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                    size = -1L
-                }
-                sizes[url] = size
-            }
-        }
-
-        while (sizes.size < urls.size && System.currentTimeMillis() - start < PROBE_TIMEOUT_MS) {
-            delay(50)
-        }
-
-        return sizes.values.maxOrNull() ?: -1L
-    }
-
-    private suspend fun probeMirrorsParallel(urls: List<String>): List<String> {
-        if (urls.size <= 1) return urls
-
-        // 超时后直接返回已完成源（未完成/死源按 0 速度排最后），
-        // 避免某个源 DNS 解析阻塞（如 download.mcbbs.net 域失效约 10s）拖住整个测速阶段。
-        val results = java.util.concurrent.ConcurrentHashMap<String, Double>()
-        val start = System.currentTimeMillis()
-
-        urls.forEach { url ->
-            scope.launch {
-                val t0 = System.currentTimeMillis()
-                var speed = 0.0
-                try {
-                    val request = Request.Builder().url(url)
-                        .header("User-Agent", "VerseExplorerX/1.0")
-                        .header("Range", "bytes=0-0")
-                        .build()
-                    withTimeout(PROBE_TIMEOUT_MS) {
-                        httpClient.newCall(request).execute().use { response ->
-                            response.body?.byteStream()?.use { it.read(ByteArray(1)) }
-                        }
-                    }
-                    val elapsed = System.currentTimeMillis() - t0
-                    speed = if (elapsed > 0) 1000.0 / elapsed else 0.0
-                } catch (_: Exception) {
-                    speed = 0.0
-                }
-                results[url] = speed
-            }
-        }
-
-        while (results.size < urls.size && System.currentTimeMillis() - start < PROBE_TIMEOUT_MS) {
-            delay(50)
-        }
-
-        return urls.sortedByDescending { results[it] ?: 0.0 }
-    }
-
-    private suspend fun downloadRace(
-        urls: List<String>,
-        targetFile: File,
-        expectedSha1: String?,
-        totalSize: Long,
-        onProgress: (Progress) -> Unit
-    ): Boolean {
-        val winner = CompletableDeferred<Int>()
-        val tempFiles = urls.mapIndexed { idx, _ -> File(targetFile.parentFile, "${targetFile.name}.race-$idx") }
-        tempFiles.forEach { it.delete() }
-
-        val jobs = urls.mapIndexed { idx, url ->
-            scope.async {
-                try {
-                    val tempFile = tempFiles[idx]
-                    val request = Request.Builder().url(url)
-                        .header("User-Agent", "VerseExplorerX/1.0")
-                        .build()
-                    httpClient.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) throw Exception("HTTP ${response.code}")
-                        response.body?.byteStream()?.use { input ->
-                            tempFile.outputStream().use { output -> input.copyTo(output) }
-                        }
-                    }
-
-                    if (expectedSha1 != null) {
-                        val actualSha1 = calculateSHA1(tempFile)
-                        if (!actualSha1.equals(expectedSha1, ignoreCase = true)) {
-                            throw Exception("SHA1 mismatch")
-                        }
-                    }
-
-                    if (winner.complete(idx)) {
-                        markMirrorSuccess(url)
-                    } else {
-                        tempFile.delete()
-                    }
-                    idx
-                } catch (e: Exception) {
-                    markMirrorFail(url)
-                    -1
-                }
-            }
-        }
-
-        val winnerIdx = try { winner.await() } catch (_: Exception) { -1 }
-
-        // 竞速：winner 已产生，其余任务（含 DNS 阻塞的死源）不再等待，
-        // 直接清理临时文件，避免被慢源拖住整个下载阶段。
-        jobs.forEach { it.cancel() }
-
-        tempFiles.forEachIndexed { idx, file -> if (idx != winnerIdx) file.delete() }
-
-        if (winnerIdx < 0) {
-            Log.e(TAG, "Race failed: all mirrors failed for ${targetFile.name}")
-            return false
-        }
-
-        val winnerFile = tempFiles[winnerIdx]
-        targetFile.delete()
-        if (!winnerFile.renameTo(targetFile)) {
-            winnerFile.copyTo(targetFile, overwrite = true)
-            winnerFile.delete()
-        }
-
-        onProgress(Progress(totalSize, totalSize, 0, urls[winnerIdx], "完成"))
-        return true
-    }
-
-    private suspend fun downloadChunkedWithProbing(
-        urls: List<String>,
-        targetFile: File,
-        expectedSha1: String?,
-        totalSize: Long,
-        isCancelled: () -> Boolean,
-        onProgress: (Progress) -> Unit
-    ): Boolean {
-        val availableUrls = filterAvailableMirrors(urls)
-        if (availableUrls.isEmpty()) return false
-
-        val rankedUrls = probeMirrorsParallel(availableUrls)
-        Log.d(TAG, "Chunked download ranked: $rankedUrls")
-
-        for (url in rankedUrls) {
-            if (isCancelled()) return false
-            val success = try {
-                downloadChunked(url, targetFile, totalSize, isCancelled, onProgress)
-            } catch (e: CancelledException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Chunked download from $url failed: ${e.message}")
-                false
-            }
-            if (success) {
-                markMirrorSuccess(url)
-                if (expectedSha1 != null) {
-                    val actualSha1 = calculateSHA1(targetFile)
-                    if (actualSha1.equals(expectedSha1, ignoreCase = true)) {
-                        return true
-                    } else {
-                        Log.w(TAG, "SHA1 mismatch from $url, trying next mirror")
-                        targetFile.delete()
-                    }
-                } else {
-                    return true
-                }
-            } else {
-                markMirrorFail(url)
-            }
-        }
-
-        Log.w(TAG, "All chunked downloads failed, fallback to single-stream for ${targetFile.name}")
-        return downloadWithMirrorFallback(urls, targetFile, expectedSha1, isCancelled, onProgress)
-    }
-
-    private suspend fun downloadChunked(
-        url: String,
-        targetFile: File,
-        totalSize: Long,
-        isCancelled: () -> Boolean,
-        onProgress: (Progress) -> Unit
-    ): Boolean {
-        val chunkCount = calculateChunkCount(totalSize)
-        val chunkSize = totalSize / chunkCount
-        val chunks = mutableListOf<Pair<Long, Long>>()
-        for (i in 0 until chunkCount) {
-            val start = i * chunkSize
-            val end = if (i == chunkCount - 1) totalSize - 1 else (i + 1) * chunkSize - 1
-            chunks.add(start to end)
-        }
-
-        val tempDir = File(targetFile.parentFile, ".download_chunks")
-        tempDir.mkdirs()
-        val chunkFiles = chunks.mapIndexed { idx, _ -> File(tempDir, "${targetFile.name}.chunk_$idx") }
-
-        // 断点续传：分块文件跨会话复用。布局标记（总量+分块数）一致才复用，
-        // 否则（URL 换了总量或分块数变化）清空全部旧分块重建
-        val metaFile = File(tempDir, "${targetFile.name}.meta")
-        val metaExpected = "$totalSize:$chunkCount"
-        if (metaFile.exists() && metaFile.readText().trim() != metaExpected) {
-            chunkFiles.forEach { it.delete() }
-        }
-        runCatching { metaFile.writeText(metaExpected) }
-
-        val chunkProgress = ConcurrentHashMap<Int, Long>()
-        val completedChunks = ConcurrentHashMap<Int, Boolean>()
-        val failed = AtomicBoolean(false)
-
-        // 已完成的分块（长度吻合）计入初始进度，续传时进度从已下载量起步
-        chunks.forEachIndexed { idx, (start, end) ->
-            val f = chunkFiles[idx]
-            if (f.isFile && f.length() >= (end - start + 1)) {
-                chunkProgress[idx] = end - start + 1
-            } else if (f.isFile) {
-                chunkProgress[idx] = f.length()
-            }
-        }
-
-        val jobs = chunks.mapIndexed { idx, (start, end) ->
-            scope.async {
-                try {
-                    downloadChunkRange(url, chunkFiles[idx], start, end, isCancelled)
-                    chunkProgress[idx] = end - start + 1
-                    completedChunks[idx] = true
-                } catch (e: Exception) {
-                    failed.set(true)
-                    Log.w(TAG, "Chunk $idx failed: ${e.message}")
-                }
-            }
-        }
-
-        val monitorJob = scope.launch {
-            var lastTime = System.currentTimeMillis()
-            var lastBytes = 0L
-            while (completedChunks.size < chunks.size && !failed.get()) {
-                delay(300)
-                val current = chunkProgress.values.sum()
-                val now = System.currentTimeMillis()
-                val speed = if (now - lastTime > 0) (current - lastBytes) * 1000 / (now - lastTime) else 0
-                onProgress(Progress(current, totalSize, speed, url, "分块下载中"))
-                lastTime = now
-                lastBytes = current
-            }
-        }
-
-        jobs.forEach { it.join() }
-        monitorJob.cancel()
-
-        if (isCancelled()) {
-            // 取消：保留分块文件供下次续传
-            throw CancelledException()
-        }
-
-        if (failed.get() || completedChunks.size < chunks.size) {
-            // 失败：保留已完成分块，重试时从未完成分块继续
-            return false
-        }
-
-        RandomAccessFile(targetFile, "rw").use { raf ->
-            chunkFiles.forEach { chunk ->
-                if (isCancelled()) throw CancelledException()
-                chunk.inputStream().use { input ->
-                    val buffer = ByteArray(8192)
-                    var bytesRead: Int
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        raf.write(buffer, 0, bytesRead)
-                    }
-                }
-            }
-        }
-
-        chunkFiles.forEach { it.delete() }
-        metaFile.delete()
-        tempDir.delete()
-
-        onProgress(Progress(totalSize, totalSize, 0, url, "完成"))
-        return true
-    }
-
-    private fun calculateChunkCount(totalSize: Long): Int {
-        val bySize = (totalSize / MIN_CHUNK_SIZE).toInt().coerceAtMost(MAX_CHUNKS)
-        return bySize.coerceAtLeast(1)
-    }
-
-    private fun downloadChunkRange(url: String, chunkFile: File, start: Long, end: Long, isCancelled: () -> Boolean) {
-        val expected = end - start + 1
-
-        // 断点续传：分块已有数据时从其末尾继续（起点 = start + 分块文件长度）
-        var downloadedBytes = 0L
-        if (chunkFile.exists() && chunkFile.length() > 0) {
-            downloadedBytes = chunkFile.length()
-            if (downloadedBytes >= expected) return
-        }
-
-        val request = Request.Builder().url(url)
-            .header("User-Agent", "VerseExplorerX/1.0")
-            .header("Range", "bytes=${start + downloadedBytes}-$end")
-            .build()
-        httpClient.newCall(request).execute().use { response ->
-            // 200：服务端不支持 Range，响应体是完整文件——丢弃已有分块，
-            // 跳过前 start 字节后重新读取本分块区间
-            if (response.code == 200) {
-                downloadedBytes = 0L
-                chunkFile.delete()
-            } else if (!response.isSuccessful && response.code != 206) {
-                throw Exception("HTTP ${response.code} for range $start-$end")
-            }
-            response.body?.byteStream()?.use { input ->
-                RandomAccessFile(chunkFile, "rw").use { output ->
-                    if (downloadedBytes > 0) {
-                        output.seek(downloadedBytes)
-                    } else {
-                        output.setLength(0)
-                    }
-                    // 200 时先跳过本分块区间之前的字节
-                    var skipped = 0L
-                    val skipTarget = if (response.code == 200) start else 0L
-                    while (skipped < skipTarget) {
-                        val n = input.skip(minOf(8192L, skipTarget - skipped))
-                        if (n <= 0) break
-                        skipped += n
-                    }
-                    val buffer = ByteArray(8192)
-                    var bytesRead: Int
-                    var written = downloadedBytes
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        if (isCancelled()) throw CancelledException()
-                        if (written >= expected) break
-                        output.write(buffer, 0, bytesRead)
-                        written += bytesRead
-                    }
-                }
-            } ?: throw Exception("Empty body")
-        }
-    }
-
     private suspend fun downloadWithMirrorFallback(
         urls: List<String>,
         targetFile: File,
@@ -645,7 +279,10 @@ class SmartDownloadClient(
         isCancelled: () -> Boolean,
         onProgress: (Progress) -> Unit
     ): Boolean {
+        // 连不上的源排到最后（对齐 ZL2 Fetcher 的 unreachableSources），
+        // 避免后续每个文件都先吃一轮连接超时
         val availableUrls = filterAvailableMirrors(urls)
+            .sortedBy { if (isUnreachable(it)) 1 else 0 }
         if (availableUrls.isEmpty()) return false
 
         var lastError: Exception? = null
@@ -694,6 +331,12 @@ class SmartDownloadClient(
                     attempt++
                 } catch (e: Exception) {
                     lastError = e
+                    // 连接层失败（域名解析失败/拒绝连接/连接超时）重试同一源没有意义，
+                    // 与 ZL2 Fetcher 一样直接换下一候选并标记该源不可达
+                    if (e.isUnreachable()) {
+                        markUnreachable(url)
+                        break
+                    }
                     attempt++
                 }
                 if (attempt < SOURCE_RETRY) delay(RETRY_BACKOFF_MS)
@@ -790,9 +433,52 @@ class SmartDownloadClient(
                 }
             }
 
+            // 对齐 ZL2 Fetcher.transfer：连接被提前断开（流提前 EOF）必须判失败，
+            // 不能把半截文件当成功（SHA1 缺失的库 jar 会被截断后直接落盘）
+            if (totalSize >= 0 && downloaded != totalSize) {
+                throw java.io.IOException("Unexpected file size: $downloaded, expected: $totalSize")
+            }
+
             onProgress(Progress(downloaded, downloaded.coerceAtLeast(totalSize), 0, mirrorName, "完成"))
             true
         }
+    }
+
+    /** 源不可达标记（host 维度，5 分钟内排到最后，对齐 ZL2 Fetcher） */
+    private val unreachableHosts = ConcurrentHashMap<String, Long>()
+
+    private fun originOf(url: String): String = try {
+        val parsed = url.toHttpUrl()
+        "${parsed.scheme}://${parsed.host}:${parsed.port}"
+    } catch (_: Exception) {
+        url
+    }
+
+    private fun isUnreachable(url: String): Boolean {
+        val origin = originOf(url)
+        val markedAt = unreachableHosts[origin] ?: return false
+        if (System.currentTimeMillis() - markedAt > UNREACHABLE_TTL_MS) {
+            unreachableHosts.remove(origin)
+            return false
+        }
+        return true
+    }
+
+    private fun markUnreachable(url: String) {
+        unreachableHosts[originOf(url)] = System.currentTimeMillis()
+    }
+
+    private fun Throwable.isUnreachable(): Boolean {
+        var current: Throwable? = this
+        while (current != null) {
+            when (current) {
+                is ConnectException, is UnknownHostException, is NoRouteToHostException -> return true
+                is SocketTimeoutException ->
+                    if (current.message?.contains("connect", ignoreCase = true) == true) return true
+            }
+            current = current.cause?.takeIf { it !== current }
+        }
+        return false
     }
 
     private class LowSpeedException(val speedBps: Long) : Exception("Low speed: ${speedBps / 1024}KB/s")
