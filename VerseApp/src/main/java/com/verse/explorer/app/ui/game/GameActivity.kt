@@ -1177,10 +1177,13 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
             // dispatchGenericMotionEvent 统一分发，避免双份处理
             overlay.setOnCapturedPointerListener { _, ev -> inputHandler.handleCapturedPointer(ev) }
 
-            // 指针热点（百分比）对齐逻辑光标位置，再叠加用户设置的偏移量
+            // 指针热点（百分比）对齐逻辑光标位置，再叠加用户设置的偏移量。
+            // 尺寸必须与 applyCursorStyle() 设置的视图尺寸一致（mouseSize*density），
+            // 旧实现按 2 倍尺寸算热点，指针图形相对真实点击点整体偏移（官网 1.8.3 反馈：
+            // 光标在右、取到的物品在左）；对齐 ZL2 mouseFixedPosition 的 sizePx 用法。
             inputHandler.cursorMoveListener = { x, y ->
                 cursorView?.let {
-                    val size = MenuSetting.mouseSize * 2 * density
+                    val size = MenuSetting.mouseSize * density
                     val hp = com.verse.explorer.app.data.MousePointerSetting.hotspot(currentCursorShape)
                     it.x = x - size * hp[0] / 100f + MenuSetting.mouseOffsetX * density
                     it.y = y - size * hp[1] / 100f + MenuSetting.mouseOffsetY * density
@@ -1190,7 +1193,10 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
             // GUI 态触摸坐标 → MC 鼠标坐标的精确映射：
             // 刘海避让给 gameRoot 加 padding 后 TextureView 整体右移，画面与窗口坐标错开；
             // 渲染分辨率按百分比缩放时，窗口坐标空间小于屏幕，触摸坐标必须同步乘以比例，
-            // 否则改分辨率后点击位置与画面错位（比例在事件到来时读取，滑条调整后立即生效）。
+            // 否则改分辨率后点击位置与画面错位。
+            // 实际缓冲尺寸统一取 GameSurfaceSize（启动/OnSurfaceChanged/分辨率滑条都会更新），
+            // 不再用 displayMetrics 临时估算，避免与真实 framebuffer 尺寸不一致导致
+            // 鼠标落点偏移、屏幕部分区域移不动。
             inputHandler.pointerMapper = { x, y ->
                 val tv = textureView
                 val st = tv?.surfaceTexture
@@ -1199,25 +1205,31 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
                 } else {
                     val loc = IntArray(2)
                     tv.getLocationInWindow(loc)
-                    // 窗口坐标换算：窗口坐标 = 画面内坐标 × (渲染尺寸 / 显示尺寸)
-                    val metrics = resources.displayMetrics
-                    var renderWidth: Int
-                    var renderHeight: Int
-                    if (FCLBridge.FORCE_RESOLUTION) {
-                        renderWidth = FCLBridge.FORCE_RESOLUTION_WIDTH
-                        renderHeight = FCLBridge.FORCE_RESOLUTION_HEIGHT
+                    val renderWidth = if (GameSurfaceSize.renderWidth > 0) {
+                        GameSurfaceSize.renderWidth
                     } else {
-                        val resolved = MenuSetting.resolveRenderSize(
-                            metrics.widthPixels, metrics.heightPixels
-                        )
-                        renderWidth = resolved.first
-                        renderHeight = resolved.second
+                        val metrics = resources.displayMetrics
+                        if (FCLBridge.FORCE_RESOLUTION) {
+                            FCLBridge.FORCE_RESOLUTION_WIDTH
+                        } else {
+                            MenuSetting.resolveRenderSize(metrics.widthPixels, metrics.heightPixels).first
+                        }
+                    }
+                    val renderHeight = if (GameSurfaceSize.renderHeight > 0) {
+                        GameSurfaceSize.renderHeight
+                    } else {
+                        val metrics = resources.displayMetrics
+                        if (FCLBridge.FORCE_RESOLUTION) {
+                            FCLBridge.FORCE_RESOLUTION_HEIGHT
+                        } else {
+                            MenuSetting.resolveRenderSize(metrics.widthPixels, metrics.heightPixels).second
+                        }
                     }
                     val scaleX = renderWidth.toFloat() / tv.width
                     val scaleY = renderHeight.toFloat() / tv.height
                     Pair(
-                        ((x - loc[0]) * scaleX).toInt().coerceAtLeast(0),
-                        ((y - loc[1]) * scaleY).toInt().coerceAtLeast(0)
+                        ((x - loc[0]) * scaleX).toInt().coerceIn(0, renderWidth),
+                        ((y - loc[1]) * scaleY).toInt().coerceIn(0, renderHeight)
                     )
                 }
             }
@@ -1246,6 +1258,7 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
                 org.lwjgl.glfw.CallbackBridge.setupBridgeWindow(s)
                 val resolved = MenuSetting.resolveRenderSize(width, height)
                 surfaceTexture.setDefaultBufferSize(resolved.first, resolved.second)
+                GameSurfaceSize.update(resolved.first, resolved.second)
                 org.lwjgl.glfw.CallbackBridge.windowWidth = resolved.first
                 org.lwjgl.glfw.CallbackBridge.windowHeight = resolved.second
                 // SDL 渲染路径重新绑定 Surface（26.3+）
@@ -1273,6 +1286,7 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
             sdlHeight = FCLBridge.FORCE_RESOLUTION_HEIGHT
         }
         surfaceTexture.setDefaultBufferSize(sdlWidth, sdlHeight)
+        GameSurfaceSize.update(sdlWidth, sdlHeight)
         org.lwjgl.glfw.CallbackBridge.windowWidth = sdlWidth
         org.lwjgl.glfw.CallbackBridge.windowHeight = sdlHeight
         // MC 26.3+ 走 SDL 渲染路径：Surface 就绪即注册到 SdlBridge，
@@ -1298,6 +1312,7 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
             val bridge = orchestrator.fclBridge
             if (bridge != null) {
                 surfaceTexture.setDefaultBufferSize(winWidth, winHeight)
+                GameSurfaceSize.update(winWidth, winHeight)
                 // pushEventWindow 依赖游戏 JVM 侧 org.lwjgl.glfw.CallbackBridge；只在游戏已运行
                 // （execute 完成、类已成功初始化）后推送，execute 前调用会污染类状态导致启动失败。
                 if (graphicOutputShown) {

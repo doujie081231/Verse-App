@@ -49,19 +49,25 @@ class VerseDownloadProvider(
         urls.flatMap { candidates(it) }
 
     /**
-     * 资源文件候选源：**BMCLAPI 镜像优先**，官方 `resources.download.minecraft.net` 兜底。
+     * 资源文件候选源：对齐 ZL2 `mapBMCLMirrorUrls()` —— assets 即使镜像优先策略下也先走官方，
+     * 连不通再回退 BMCLAPI（bmclapi2 / bmclapi 两个入口，分配不同 CDN 节点）。
      *
-     * 实测（RLCraft 1.12.2，1291 个资源文件）：官方源在国内是「能连但很慢」，
-     * 慢速连接不会触发 FetchTask 的候选回退，最后几十个文件能拖住整个安装阶段好几分钟。
+     * 实测 BMCLAPI `/assets/` 大量 502/302 到不可达节点（官方 12/12 1.68s，BMCLAPI 仅 2/12 13s）。
+     * 旧实现把镜像排第一：FCL FileDownloadTask 每个资源先烧 3 次镜像失败（10s 超时），
+     * 整合包 3000+ 资源阶段拖成十几分钟且易被取消/失败（官网 1.8.3 反馈）。
      */
     override fun getAssetObjectCandidates(location: String): List<URL> {
         val set = LinkedHashSet<URL>()
+        try {
+            set.add(NetworkUtils.toURL("https://resources.download.minecraft.net/$location"))
+        } catch (_: Exception) {
+        }
         try {
             set.add(NetworkUtils.toURL(apiRoot + "/assets/" + location))
         } catch (_: Exception) {
         }
         try {
-            set.add(NetworkUtils.toURL("https://resources.download.minecraft.net/$location"))
+            set.add(NetworkUtils.toURL("https://bmclapi.bangbang93.com/assets/$location"))
         } catch (_: Exception) {
         }
         return set.toList()

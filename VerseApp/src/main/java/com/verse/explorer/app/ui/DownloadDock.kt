@@ -66,6 +66,15 @@ fun DownloadDock(
     val tasks by DownloadCenter.items.collectAsStateWithLifecycle()
     var expanded by remember { mutableStateOf(false) }
 
+    // 「待安装」的整合包由这里统一续接安装（不在详情页也能继续）：
+    // 之前只有 ModDetailScreen 的 LaunchedEffect 负责续接，用户最小化后切到别的页面，
+    // 下载完成会停在待安装且小窗无法触发安装（官网 1.8.3 反馈：下载到 97% 不动）
+    LaunchedEffect(tasks) {
+        tasks.firstOrNull { it.state == DownloadCenterState.WAIT_INSTALL }?.let {
+            DownloadCenter.install(it)
+        }
+    }
+
     LaunchedEffect(tasks.isEmpty()) {
         if (tasks.isEmpty()) expanded = false
     }
@@ -265,8 +274,12 @@ private fun DownloadWindow(
                 DownloadTaskItem(
                     item = item,
                     onClick = {
-                        // 待安装条目没有可恢复的弹窗，仅进行中/有路由的任务支持跳回
-                        if (item.state != DownloadCenterState.WAIT_INSTALL) onOpenTask(item)
+                        if (item.state == DownloadCenterState.WAIT_INSTALL) {
+                            DownloadCenter.install(item)
+                            onCollapse()
+                        } else {
+                            onOpenTask(item)
+                        }
                     }
                 )
             }
@@ -332,7 +345,7 @@ private fun DownloadTaskItem(
                 )
                 if (waiting) {
                     Text(
-                        text = "下载完成，待安装",
+                        text = "下载完成，待安装（点击安装）",
                         fontSize = 10.sp,
                         color = VerseColors.PcAccent
                     )

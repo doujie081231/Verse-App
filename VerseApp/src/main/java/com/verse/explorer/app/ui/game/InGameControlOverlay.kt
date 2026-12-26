@@ -896,6 +896,7 @@ class InGameControlOverlay(
         }
         bridge.setScaleFactor(MenuSetting.windowScale)
         bridge.surfaceTexture?.setDefaultBufferSize(width, height)
+        com.verse.explorer.app.ui.game.GameSurfaceSize.update(width, height)
         // pushEventWindow 依赖游戏 JVM 侧 org.lwjgl.glfw.CallbackBridge，可能未就绪，兜底捕获
         runCatching {
             bridge.pushEventWindow(width, height)
@@ -1023,6 +1024,9 @@ class InGameControlOverlay(
         }
         panelVisible = false
         updateBallOpened()
+        // 面板收起时兜底落盘一次（部分滑块/开关路径未必逐项触发 notifyChange，
+        // 也避免用户改完立即强杀游戏导致 menu_setting.json 来不及写入）
+        runCatching { MenuSetting.save() }
         // 恢复展开前的可见性（用户在面板里改过「隐藏所有控件」时，开关会同步这个字段）
         activity.controlLayout?.setControlVisible(controlsWereVisible)
         VerseLogger.info("控制面板已收起", "Control")

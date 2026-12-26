@@ -706,6 +706,7 @@ class GameLaunchOrchestrator(
             // （游戏 JVM 侧类），在 execute 启动 JVM 前触发其静态初始化会失败并把类标记为 failed，
             // 窗口尺寸已由 LaunchOptions(setWidth/Height) + setDefaultBufferSize 双重保证。
             surfaceTexture.setDefaultBufferSize(winWidth, winHeight)
+            com.verse.explorer.app.ui.game.GameSurfaceSize.update(winWidth, winHeight)
             bridge.setSurfaceTexture(surfaceTexture)
         }
         VerseLogger.info("[9/9 渲染接入] bridge.execute(surface=$surface, callback) ...", TAG)

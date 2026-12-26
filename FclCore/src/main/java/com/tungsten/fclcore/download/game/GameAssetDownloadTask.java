@@ -101,7 +101,10 @@ public final class GameAssetDownloadTask extends Task<Void> {
             if (download) {
                 List<URL> urls = dependencyManager.getDownloadProvider().getAssetObjectCandidates(assetObject.getLocation());
 
-                FileDownloadTask task = new FileDownloadTask(urls, file.toFile(), new FileDownloadTask.IntegrityCheck("SHA-1", assetObject.getHash()));
+                // 单资源重试对齐 ZL2 Fetcher.DEFAULT_RETRY=5：移动网络下瞬时断流常见，
+                // FCL 默认 3 次容易让单个资源失败拖垮整条安装（整合包安装中任一资源失败即整体失败）
+                FileDownloadTask task = new FileDownloadTask(urls, file.toFile(),
+                        new FileDownloadTask.IntegrityCheck("SHA-1", assetObject.getHash()), 5);
                 task.setName(assetObject.getHash());
                 task.setCandidate(dependencyManager.getCacheRepository().getCommonDirectory()
                         .resolve("assets").resolve("objects").resolve(assetObject.getLocation()));

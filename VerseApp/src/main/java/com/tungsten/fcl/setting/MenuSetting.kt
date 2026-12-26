@@ -227,6 +227,31 @@ object MenuSetting {
         }
     }
 
+    /**
+     * 强制从磁盘重新加载（与游戏 :game 进程共享同一份 menu_setting.json）。
+     *
+     * 游戏内控制面板修改设置后由 :game 进程写盘；主进程的 MenuSetting 单例如果只在
+     * 首次进入设置页时 init 一次，内存里仍是旧值：重新打开控制设置页看到旧数值，
+     * 继续拖动任一滑条又会把整份旧配置写回磁盘，表现为「游戏内改了保存不住」。
+     * 每次进入设置页先 reload 一次（文件不足 1KB，主线程读取开销可忽略）。
+     */
+    fun reload(filesDir: File) {
+        saveFile = File(filesDir, FILE_NAME)
+        initialized = true
+        val file = saveFile ?: return
+        if (!file.exists()) {
+            save()
+            return
+        }
+        try {
+            val json = file.readText()
+            val obj = com.google.gson.JsonParser.parseString(json).asJsonObject
+            applyJson(obj)
+        } catch (e: Throwable) {
+            VerseLogger.warn("menu_setting.json 重新加载失败，保留当前值: ${e.message}", "MenuSetting")
+        }
+    }
+
     private fun applyJson(obj: JsonObject) {
         isAutoFit = obj[Key.AUTO_FIT]?.asBoolean ?: true
         autoFitDist = obj[Key.AUTO_FIT_DIST]?.asInt ?: 0

@@ -287,10 +287,15 @@ object DownloadCenter {
     /** 上报进度（300ms 节流），完成量按总量换算为 0..1，总量未知时保持 -1 */
     private fun reportProgress(id: Long, downloaded: Long, total: Long, speed: Long) {
         val now = System.currentTimeMillis()
-        synchronized(lastReportAt) {
-            val last = lastReportAt[id] ?: 0L
-            if (now - last < 300) return
-            lastReportAt[id] = now
+        // 完成量（downloaded >= total）不受 300ms 节流限制：否则最后一次进度可能被吞掉，
+        // 界面/通知停在 97% 之类的位置，用户看到「下载到 97% 就不动了」（官网 1.8.3 反馈）
+        val completed = total > 0 && downloaded >= total
+        if (!completed) {
+            synchronized(lastReportAt) {
+                val last = lastReportAt[id] ?: 0L
+                if (now - last < 300) return
+                lastReportAt[id] = now
+            }
         }
         val progress = if (total > 0) (downloaded.toFloat() / total).coerceIn(0f, 1f) else -1f
         _items.update { list ->

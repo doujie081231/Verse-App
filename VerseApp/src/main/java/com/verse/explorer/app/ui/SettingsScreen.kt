@@ -90,8 +90,9 @@ fun SettingsScreen(navController: NavHostController) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val settingsRepo = SettingsRepository
     val maxSafeMemoryMb = remember { MemoryLimits.maxMemoryForSettings(context) }
-    // 控制栏设置（windowScale 渲染比例等）持久化到 menu_setting.json；init 幂等，先于 GameActivity 初始化
-    MenuSetting.init(context.filesDir)
+    // 控制栏设置（windowScale 渲染比例等）持久化到 menu_setting.json；
+    // 强制从磁盘重载，避免 :game 进程里改过的鼠标/分辨率设置被主进程旧内存覆盖
+    MenuSetting.reload(context.filesDir)
     // 鼠标指针自定义图片与热点的持久化目录（幂等）
     MousePointerSetting.init(context.filesDir)
     // 左侧子页索引：0=启动设置 1=个性化 2=触控布局 3=控制设置 4=手柄设置 5=关于（原"其他"页已并入关于）

@@ -975,69 +975,93 @@ class GameInstaller(private val context: Context) {
         val anySuccess = java.util.concurrent.atomic.AtomicBoolean(false)
         val systemicAbort = java.util.concurrent.atomic.AtomicBoolean(false)
         val abortDetail = java.util.concurrent.atomic.AtomicReference("")
+        val failedSpecs = java.util.concurrent.ConcurrentLinkedQueue<AssetSpec>()
 
-        coroutineScope {
-            val worker = this
-            assets.forEach { spec ->
-                worker.launch {
-                    semaphore.withPermit {
-                        checkCancelled()
-                        if (systemicAbort.get()) {
-                            throw IOException("资源下载已中止：${abortDetail.get()}")
-                        }
-                        // 候选源沿用 ZL2 orderCandidates 的 2 源集合（官方 + BMCLAPI），
-                        // 顺序由 MirrorSourceManager 按实测可用性给出；
-                        // 首个成功即止，4xx 立即换下一候选（ZL2 Fetcher 语义）。
-                        val urls = MirrorSourceManager.getAssetCandidateUrls(context, spec.url)
-                        var success = false
-                        for (candidate in urls) {
-                            if (cancelled) throw CancelledInstallException()
-                            var attempt = 0
-                            // ZL2 Fetcher.DEFAULT_RETRY = 5，退避 200ms
-                            while (attempt < sourceRetry) {
-                                try {
-                                    downloadAssetFile(
-                                        url = candidate,
-                                        targetFile = spec.target,
-                                        expectedSha1 = spec.sha1,
-                                        onBytes = { d, _ -> downloadAgg.report(spec.target.name, d) },
-                                        isCancelled = { cancelled }
-                                    )
-                                    success = true
-                                    break
-                                } catch (e: CancelledInstallException) {
-                                    throw e
-                                } catch (e: HttpStatusException) {
-                                    if (e.code in 400..499) break
-                                    attempt++
-                                } catch (_: Exception) {
-                                    attempt++
-                                }
-                                if (attempt < sourceRetry) delay(retryBackoffMs)
+        suspend fun runPass(batch: List<AssetSpec>, allowSystemicAbort: Boolean) {
+            coroutineScope {
+                val worker = this
+                batch.forEach { spec ->
+                    worker.launch {
+                        semaphore.withPermit {
+                            checkCancelled()
+                            if (allowSystemicAbort && systemicAbort.get()) {
+                                throw IOException("资源下载已中止：${abortDetail.get()}")
                             }
-                            if (success) break
-                        }
-                        if (success) {
-                            anySuccess.set(true)
-                            consecutiveFailures.set(0)
-                        } else {
-                            Log.w("GameInstaller", "Asset failed after all candidates: ${spec.target.name}")
-                            if (!anySuccess.get()) {
-                                val fails = consecutiveFailures.incrementAndGet()
-                                if (fails >= systemicFailureLimit && systemicAbort.compareAndSet(false, true)) {
-                                    val reason = "连续 $fails 个资源下载失败，且整批还没有任何文件成功（最后失败：${spec.target.name}）"
-                                    abortDetail.set(reason)
-                                    Log.e("GameInstaller", "系统性下载故障，中止剩余资源：$reason")
-                                    throw IOException("资源下载已中止：$reason")
+                            // 候选源沿用 ZL2 orderCandidates 的 2 源集合（官方 + BMCLAPI），
+                            // 顺序由 MirrorSourceManager 按实测可用性给出；
+                            // 首个成功即止，4xx 立即换下一候选（ZL2 Fetcher 语义）。
+                            val urls = MirrorSourceManager.getAssetCandidateUrls(context, spec.url)
+                            var success = false
+                            for (candidate in urls) {
+                                if (cancelled) throw CancelledInstallException()
+                                var attempt = 0
+                                // ZL2 Fetcher.DEFAULT_RETRY = 5，退避 200ms
+                                while (attempt < sourceRetry) {
+                                    try {
+                                        downloadAssetFile(
+                                            url = candidate,
+                                            targetFile = spec.target,
+                                            expectedSha1 = spec.sha1,
+                                            onBytes = { d, _ -> downloadAgg.report(spec.target.name, d) },
+                                            isCancelled = { cancelled }
+                                        )
+                                        success = true
+                                        break
+                                    } catch (e: CancelledInstallException) {
+                                        throw e
+                                    } catch (e: HttpStatusException) {
+                                        if (e.code in 400..499) break
+                                        attempt++
+                                    } catch (_: Exception) {
+                                        attempt++
+                                    }
+                                    if (attempt < sourceRetry) delay(retryBackoffMs)
+                                }
+                                if (success) break
+                            }
+                            if (success) {
+                                anySuccess.set(true)
+                                consecutiveFailures.set(0)
+                            } else {
+                                Log.w("GameInstaller", "Asset failed after all candidates: ${spec.target.name}")
+                                failedSpecs.add(spec)
+                                if (allowSystemicAbort && !anySuccess.get()) {
+                                    val fails = consecutiveFailures.incrementAndGet()
+                                    if (fails >= systemicFailureLimit && systemicAbort.compareAndSet(false, true)) {
+                                        val reason = "连续 $fails 个资源下载失败，且整批还没有任何文件成功（最后失败：${spec.target.name}）"
+                                        abortDetail.set(reason)
+                                        Log.e("GameInstaller", "系统性下载故障，中止剩余资源：$reason")
+                                        com.verse.explorer.core.log.DownloadLog.write("version", "资源下载系统性失败: $reason")
+                                        throw IOException("资源下载已中止：$reason")
+                                    }
                                 }
                             }
-                        }
-                        val done = completed.incrementAndGet()
-                        if (done % 8 == 0 || done == total) {
-                            onProgress(done, total)
+                            if (allowSystemicAbort) {
+                                val done = completed.incrementAndGet()
+                                if (done % 8 == 0 || done == total) {
+                                    onProgress(done, total)
+                                }
+                            }
                         }
                     }
                 }
+            }
+        }
+
+        runPass(assets, allowSystemicAbort = true)
+
+        // 对齐 ZL2 BatchDownloader 的 retryRounds=1：首轮失败的资源整批再重试一轮，
+        // 移动网络下载 3000+ 资源时单文件瞬时失败很常见，直接判安装失败过于脆弱
+        if (failedSpecs.isNotEmpty() && !cancelled) {
+            val retryBatch = failedSpecs.toList()
+            failedSpecs.clear()
+            Log.i("GameInstaller", "Retrying ${retryBatch.size} failed asset(s) once (ZL2 BatchDownloader retryRounds=1)")
+            com.verse.explorer.core.log.DownloadLog.write("version", "资源补下: ${retryBatch.size} 个失败文件重试一轮")
+            runPass(retryBatch, allowSystemicAbort = false)
+            if (failedSpecs.isNotEmpty()) {
+                val names = failedSpecs.take(5).joinToString("、") { it.target.name }
+                Log.w("GameInstaller", "Assets permanently failed after retry: ${failedSpecs.size} ($names)")
+                com.verse.explorer.core.log.DownloadLog.write("version", "资源补下后仍失败 ${failedSpecs.size} 个: $names")
             }
         }
     }
