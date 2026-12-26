@@ -71,7 +71,7 @@ class FileManagerActivity : ComponentActivity() {
                             // 手势条上方留出导航栏高度，避免文字被手势条压住
                             .windowInsetsPadding(WindowInsets.navigationBars)
                             .then(
-                                if (DisplayNotch.ignoreNotch) Modifier
+                                if (DisplayNotch.ignoreNotch || SettingsRepository.getLauncherFullScreen()) Modifier
                                 else Modifier.windowInsetsPadding(WindowInsets.displayCutout)
                             )
                     ) {

@@ -10,8 +10,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 
 /**
  * 应用「启动器部分屏幕全屏」与「忽略刘海」相互独立组合后的窗口显示模式：
- *  - 全屏开关只控制系统栏（状态栏/导航栏）是否沉浸隐藏；
- *  - 忽略刘海只控制内容是否延伸进刘海/挖孔区域，与全屏开关互不影响。
+ *  - 全屏开关控制系统栏是否沉浸隐藏，并把画面铺满刘海/挖孔区域；
+ *  - 忽略刘海控制在非全屏状态下内容是否延伸进刘海/挖孔区域。
  */
 internal fun applyWindowDisplayMode(activity: ComponentActivity, fullScreen: Boolean, ignoreNotch: Boolean) {
     com.verse.explorer.app.ui.VerseLogger.debug(
@@ -25,7 +25,15 @@ internal fun applyWindowDisplayMode(activity: ComponentActivity, fullScreen: Boo
             WindowManager.LayoutParams.FLAG_FULLSCREEN
         )
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // API 30+ FLAG_FULLSCREEN 已废弃，edge-to-edge 下系统栏不会自动隐藏（尤其导航栏），
+            // 必须通过 WindowInsetsController 显式 hide；滑动才临时显示、随后自动隐藏。
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                hide(WindowInsetsCompat.Type.systemBars())
+                systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
             window.decorView.systemUiVisibility = (
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                     or View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -55,8 +63,9 @@ internal fun applyWindowDisplayMode(activity: ComponentActivity, fullScreen: Boo
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
     }
-    // 刘海延伸只由「忽略刘海」决定：全屏开启也不会顺带占满刘海区
-    setDisplayCutoutMode(activity, extendToCutout = ignoreNotch)
+    // 全屏开启时铺满挖孔区（含左上角针孔等位于长边的 corner cutout），
+    // 关闭全屏后是否延伸仍由「忽略刘海」决定
+    setDisplayCutoutMode(activity, extendToCutout = ignoreNotch || fullScreen)
 }
 
 /**
@@ -92,14 +101,18 @@ internal fun applyEulaImmersive(activity: ComponentActivity, ignoreNotch: Boolea
 }
 
 /**
- * 刘海显示模式：延伸=SHORT_EDGES（API 28+ 横屏左右/竖屏上下短边），避让=NEVER。
- * 部分 OEM（华为/荣耀等）只实现 SHORT_EDGES，对 ALWAYS 不生效，横屏侧挖孔仍会内缩；
- * 统一使用 SHORT_EDGES 可覆盖这些机型。
+ * 刘海显示模式（API 30+ 用 ALWAYS，28/29 用 SHORT_EDGES）。
+ * 左上角针孔等 corner cutout 在横屏时会落在长边一侧，SHORT_EDGES 只允许短边延伸，
+ * 该区域会被系统保留成黑边；ALWAYS 允许四边都延伸，内容避让改由 Compose 层 padding 控制。
  */
 private fun setDisplayCutoutMode(activity: ComponentActivity, extendToCutout: Boolean) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val mode = if (extendToCutout) {
-            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         } else {
             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
         }

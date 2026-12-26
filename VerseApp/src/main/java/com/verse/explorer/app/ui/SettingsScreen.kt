@@ -547,10 +547,10 @@ fun SettingsScreen(navController: NavHostController) {
                             PcSwitchRow("显示 FPS", "运行时显示帧率信息", showFps) { showFps = it }
                             PcSwitchRow("自动设置为中文", "启动游戏时自动将游戏语言设置为简体中文", autoSetChinese) { autoSetChinese = it }
                             PcSwitchRow("全屏启动", "启动游戏时自动全屏", fullscreen) { fullscreen = it }
-                            // 启动器部分屏幕全屏：只控制系统栏沉浸，与「忽略刘海屏」互不影响
+                            // 启动器全屏：隐藏系统栏并在启动器内铺满挖孔区（含左上角针孔屏）
                             PcSwitchRow(
                                 "启动器全屏",
-                                "启动器沉浸式全屏（隐藏状态栏与导航栏）；刘海区域是否延伸由上方「忽略刘海屏」单独决定",
+                                "启动器沉浸式全屏（隐藏状态栏与导航栏，并铺满刘海/挖孔区域）",
                                 VersePersonalization.launcherFullScreen
                             ) { VersePersonalization.applyLauncherFullScreen(it) }
 

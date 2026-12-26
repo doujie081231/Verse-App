@@ -210,15 +210,15 @@ class MainActivity : ComponentActivity() {
                     // 会被系统覆盖成延伸模式（Android 15 起强制 edge-to-edge），
                     // 只在窗口层设置 NEVER 已经不再生效 —— 关闭「忽略刘海」后画面依旧铺满挖孔区。
                     // 因此改为在内容容器上让出 displayCutout 安全区：
-                    //   · 忽略刘海 → 不加内边距，画面铺满；
-                    //   · 不忽略   → 加 displayCutout 内边距，内容整体避让。
+                    //   · 忽略刘海 或 启动器全屏 → 不加内边距，画面铺满（含左上角针孔区）；
+                    //   · 其余情况 → 加 displayCutout 内边距，内容整体避让。
                     // 系统若在低版本上仍执行了窗口避让，此时 inset 为 0，不会二次内缩。
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
-                                // 协议页占满整屏（含挖孔区），其余页面按「忽略刘海」决定是否避让
-                                if (DisplayNotch.ignoreNotch || !eulaAgreed.value) Modifier
+                                // 协议页占满整屏（含挖孔区）；启动器全屏时也铺满挖孔区
+                                if (DisplayNotch.ignoreNotch || VersePersonalization.launcherFullScreen || !eulaAgreed.value) Modifier
                                 else Modifier.windowInsetsPadding(WindowInsets.displayCutout)
                             )
                     ) {
@@ -357,15 +357,35 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent) { uri -> shareImportUri.value = uri }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // 部分 ROM 在切回前台/下拉通知栏后会重新显示系统栏，重新获得焦点时再沉浸一次
+        if (hasFocus) {
+            if (!eulaAgreed.value) {
+                applyEulaImmersive(this, SettingsRepository.getIgnoreNotch())
+            } else {
+                applyWindowDisplayMode(
+                    this,
+                    VersePersonalization.launcherFullScreen,
+                    DisplayNotch.ignoreNotch
+                )
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         // 恢复前台时重申窗口显示模式（系统栏可能已被系统重置）
-        applyWindowDisplayMode(
-            this,
-            VersePersonalization.launcherFullScreen,
-            DisplayNotch.ignoreNotch
-        )
+        if (!eulaAgreed.value) {
+            applyEulaImmersive(this, SettingsRepository.getIgnoreNotch())
+        } else {
+            applyWindowDisplayMode(
+                this,
+                VersePersonalization.launcherFullScreen,
+                DisplayNotch.ignoreNotch
+            )
+        }
 
         // 每次回到前台都重新核对存储权限：部分机型从授权页返回后 AppOps 状态更新有延迟，
         // 只在「未完成初始化」时检查会让已授权的用户一直卡在权限页
