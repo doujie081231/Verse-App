@@ -147,7 +147,17 @@ public class ControlButton extends TextView implements ControlInterface {
                 }
 
                 // 多指支持：只跟踪按下本按钮的指针（mDownPointerId）；其他指针的移动不影响本按钮
-                final int moveIndex = mDownPointerId == -1 ? -1 : event.findPointerIndex(mDownPointerId);
+                // 合成单指事件（GameActivity 逐指针投递）的 pointer id 恒为 0，真实指针 id 经
+                // ControlLayout.getSyntheticPointerId() 透传，此时事件里只有一个指针（index 0）
+                final int syntheticId = mControlLayout != null ? mControlLayout.getSyntheticPointerId() : -1;
+                final int moveIndex;
+                if (mDownPointerId == -1) {
+                    moveIndex = -1;
+                } else if (syntheticId >= 0) {
+                    moveIndex = syntheticId == mDownPointerId ? 0 : -1;
+                } else {
+                    moveIndex = event.findPointerIndex(mDownPointerId);
+                }
                 if(moveIndex == -1) break;
 
                 // pointerFollow：按住拖动控制视角/指针——抓取态发送视角增量，GUI 态移动光标；
@@ -156,9 +166,10 @@ public class ControlButton extends TextView implements ControlInterface {
                     handlePointerFollowMove(event, moveIndex);
                 }
 
-                //If out of bounds
-                if(event.getX(moveIndex) < getControlView().getLeft() || event.getX(moveIndex) > getControlView().getRight() ||
-                        event.getY(moveIndex) < getControlView().getTop()  || event.getY(moveIndex) > getControlView().getBottom()){
+                //If out of bounds（事件坐标是本控件局部坐标，边界应是 0..宽高，
+                //不能拿 getLeft()/getRight() 等父容器坐标来比）
+                if(event.getX(moveIndex) < 0 || event.getX(moveIndex) > getWidth() ||
+                        event.getY(moveIndex) < 0 || event.getY(moveIndex) > getHeight()){
                     if(getProperties().isSwipeable && !mIsPointerOutOfBounds){
                         //Remove keys
                         if(!triggerToggle()) {
@@ -189,7 +200,8 @@ public class ControlButton extends TextView implements ControlInterface {
                 final float newX = event.getX(newIndex);
                 final float newY = event.getY(newIndex);
                 if (newX >= 0 && newX <= getWidth() && newY >= 0 && newY <= getHeight()) {
-                    mDownPointerId = event.getPointerId(newIndex);
+                    final int downSyntheticId = mControlLayout != null ? mControlLayout.getSyntheticPointerId() : -1;
+                    mDownPointerId = downSyntheticId >= 0 ? downSyntheticId : event.getPointerId(newIndex);
                     mDownTime = event.getEventTime();
                     mDownX = newX;
                     mDownY = newY;
@@ -213,7 +225,8 @@ public class ControlButton extends TextView implements ControlInterface {
             case MotionEvent.ACTION_POINTER_UP: // 6
                 // 多指支持：仅按下本按钮的指针抬起时才释放按键；其他指针抬起不影响本按钮
                 final int upIndex = event.getActionIndex();
-                final int upPointerId = event.getPointerId(upIndex);
+                final int upSyntheticId = mControlLayout != null ? mControlLayout.getSyntheticPointerId() : -1;
+                final int upPointerId = upSyntheticId >= 0 ? upSyntheticId : event.getPointerId(upIndex);
                 if (mDownPointerId != -1 && upPointerId != mDownPointerId) break;
                 if(getProperties().passThruEnabled){
                     View gameSurface = getControlLayoutParent().getGameSurface();

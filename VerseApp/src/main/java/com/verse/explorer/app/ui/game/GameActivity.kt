@@ -533,6 +533,16 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (graphicOutputShown) {
+            // 逐指针投递目标维护：新手势清空，其余事件清理已消亡的指针。
+            // 放在所有提前 return 的分支之前，避免面板/快捷输入接管期间漏清理、
+            // 指针 id 复用时旧目标被新手指误命中。
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                syntheticPointerTargets.clear()
+            } else if (syntheticPointerTargets.isNotEmpty()) {
+                val live = HashSet<Int>(ev.pointerCount)
+                for (i in 0 until ev.pointerCount) live.add(ev.getPointerId(i))
+                syntheticPointerTargets.keys.retainAll(live)
+            }
             // 「禁用触摸输入」：只保留鼠标/键盘/手柄。蓝牙 HID 鼠标在部分 ROM 上会同时
             // 产生触摸事件，勾选此项后触摸屏事件整块丢弃，从源头消除重复点击。
             if (MenuSetting.isDisableTouchInput && !inputHandler.isMouseEvent(ev) &&
@@ -589,34 +599,16 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
                 }
                 return true
             }
-            // 按钮拖动/对话框交互依赖 Android 原生触摸捕获——DOWN 命中的按钮持续接收
-            // MOVE/UP，手动坐标分流会因 MOVE 移出按钮区域而丢事件，导致拖动失效）。
+            // 按钮拖动/对话框交互依赖 Android 原生触摸捕获——仅编辑模式整包交给覆盖层，
+            // 由布局的 ViewGroup 目标链处理拖动与属性编辑。
             if (controlLayout?.getModifiable() == true) {
                 touchOverlay?.dispatchTouchEvent(ev)
                 return true
             }
-            // 按钮指针的事件流必须完整送达 ControlLayout：按下按钮的手指即使滑出
-            // 按钮边界，MOVE/UP 也要继续转发，按钮才能在抬手时释放按键，
-            // 否则按键会一直保持按住状态。
-            //
-            // 但原生转发只在「本次手势的首个 ACTION_DOWN 已进入覆盖层」时有效：
-            // 若第一根手指落在空白区（右手转视角），覆盖层从未收到 ACTION_DOWN，
-            // 按 Android 的 ViewGroup 分发规则，后续 ACTION_POINTER_DOWN 会被当作
-            // 「无首个触摸目标 → 拦截」，新按下的按钮/摇杆根本收不到 DOWN，
-            // 表现为滑动视角时左手按不动方向键。这种手势改用逐指针合成事件流。
+            // 虚拟按钮指针统一走逐指针投递（见 dispatchButtonPointersSeparately）：
+            // 不依赖覆盖层的 ViewGroup 目标链，手指落点顺序与同时按键数量互不影响。
             if (buttonPointerIds.isNotEmpty()) {
-                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                    // 首个 DOWN 落在按钮上：原生事件流已建立，后续指针可直接原生转发
-                    overlayReceivedFirstDown = true
-                    touchOverlay?.dispatchTouchEvent(ev)
-                } else if (overlayReceivedFirstDown) {
-                    touchOverlay?.dispatchTouchEvent(ev)
-                } else {
-                    dispatchButtonPointersSeparately(ev, buttonPointerIds)
-                }
-            }
-            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                overlayReceivedFirstDown = false
+                dispatchButtonPointersSeparately(ev, buttonPointerIds)
             }
             diagDispatch(ev, buttonPointerIds, buttonPointerIds)
             // 快捷栏触控层：虚拟按钮优先，其余落在快捷栏矩形内的指针由它接管（点按/滑动切槽位）。
@@ -709,65 +701,123 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
 
     /** 返回落在虚拟按钮上的指针 index 集合（逐指针判定，支持多指） */
     private fun virtualControlPointerIndexes(ev: MotionEvent): Set<Int> {
-        val layout = controlLayout ?: return emptySet()
-        val buttons = runCatching { layout.getButtonChildren() }.getOrNull() ?: return emptySet()
         val hit = mutableSetOf<Int>()
         for (i in 0 until ev.pointerCount) {
             // 用窗口坐标（getX/getY）与按钮位置（同为窗口坐标）判定；
             // getRawX 是屏幕坐标，横屏刘海设备窗口未延伸进刘海区时两坐标系
             // 相差刘海宽度，命中判定整体偏移导致按键指针漏捕获（按键失灵）
-            val x = ev.getX(i)
-            val y = ev.getY(i)
-            for (iface in buttons) {
-                val v = iface.getControlView() ?: continue
-                if (v.visibility != View.VISIBLE) continue
-                if (x >= v.x && x <= v.x + v.width && y >= v.y && y <= v.y + v.height) {
-                    hit.add(i)
-                    break
-                }
-            }
+            if (findControlViewAt(ev.getX(i), ev.getY(i)) != null) hit.add(i)
         }
         return hit
+    }
+
+    /** 找到坐标点（窗口坐标）命中的可见虚拟按钮/摇杆视图；未命中返回 null */
+    private fun findControlViewAt(x: Float, y: Float): View? {
+        val layout = controlLayout ?: return null
+        val buttons = runCatching { layout.getButtonChildren() }.getOrNull() ?: return null
+        // 倒序与 ViewGroup 的 z-order 派发一致：后添加的子按钮（如已展开的抽屉子键）优先命中
+        for (index in buttons.indices.reversed()) {
+            val v = buttons[index].getControlView() ?: continue
+            if (v.visibility != View.VISIBLE) continue
+            if (x >= v.x && x <= v.x + v.width && y >= v.y && y <= v.y + v.height) return v
+        }
+        return null
     }
 
     /** DOWN 时被虚拟按钮捕获的指针 id；抬起/取消后移除 */
     private val capturedButtonPointerIds = mutableSetOf<Int>()
 
-    /** 本次手势的首个 ACTION_DOWN 是否已进入覆盖层（决定按钮指针可走原生转发还是逐指针合成） */
-    private var overlayReceivedFirstDown = false
+    /** 逐指针合成流当前投递的目标控件（pointerId → 视图）；抬手/取消后移除 */
+    private val syntheticPointerTargets = mutableMapOf<Int, View>()
 
     /**
-     * 逐指针合成事件流：为每个按钮指针单独构造一条 DOWN → MOVE → UP 的事件流并直接送进控制布局。
-     * 用于「首根手指落在空白区」的手势——此时覆盖层没有首个触摸目标，
-     * Android 的 ViewGroup 分发会拦截后续 ACTION_POINTER_DOWN，按钮/摇杆收不到按下。
+     * 逐指针投递按钮事件：为每根按钮指单独维护一条 DOWN → MOVE → UP 的单指事件流，
+     * 直接投递给按下时命中的控件（按钮/摇杆），不再经过 ControlLayout 的 ViewGroup 分发。
+     *
+     * 为什么不能把合成的单指事件交给 ViewGroup 分发：ViewGroup 的触摸目标链由
+     * ACTION_DOWN 重置、按 pointer id（合成事件的 id 恒为 0）登记。同时按多个按键时，
+     * 后按下的键的合成 DOWN 会清掉先按下的键的 target，先按下的键收不到抬起（粘键），
+     * 后按下的键被别的指针的抬手事件提前释放（断触）。
+     * 直接投递后每根手指只影响自己的控件，落点顺序与同时按键数量互不影响。
      */
     private fun dispatchButtonPointersSeparately(ev: MotionEvent, pointerIds: Set<Int>) {
         val layout = controlLayout ?: return
+        val actionMasked = ev.actionMasked
+        if (actionMasked == MotionEvent.ACTION_DOWN) {
+            // 新手势开始：清掉上一手势可能残留的目标
+            syntheticPointerTargets.clear()
+        }
+        if (actionMasked == MotionEvent.ACTION_CANCEL) {
+            for ((id, target) in syntheticPointerTargets.toList()) {
+                sendSyntheticPointer(layout, target, id, MotionEvent.ACTION_CANCEL, 0f, 0f, ev)
+            }
+            syntheticPointerTargets.clear()
+            return
+        }
         val actionIndexId = runCatching { ev.getPointerId(ev.actionIndex) }.getOrDefault(-1)
         for (i in 0 until ev.pointerCount) {
             val id = ev.getPointerId(i)
             if (id !in pointerIds) continue
-            val action = when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
-                    if (id == actionIndexId) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_MOVE
-                MotionEvent.ACTION_MOVE -> MotionEvent.ACTION_MOVE
+            val x = ev.getX(i)
+            val y = ev.getY(i)
+            var target = syntheticPointerTargets[id]
+            if (target == null) {
+                // 只在指针按下那一刻建立目标（捕获记录已保证落点在按钮上）
+                val isDown = actionMasked == MotionEvent.ACTION_DOWN ||
+                    (actionMasked == MotionEvent.ACTION_POINTER_DOWN && id == actionIndexId)
+                if (!isDown) continue
+                target = findControlViewAt(x, y) ?: continue
+                syntheticPointerTargets[id] = target
+                sendSyntheticPointer(layout, target, id, MotionEvent.ACTION_DOWN, x, y, ev)
+                continue
+            }
+            val action = when (actionMasked) {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
                     if (id == actionIndexId) MotionEvent.ACTION_UP else MotionEvent.ACTION_MOVE
-                MotionEvent.ACTION_CANCEL -> MotionEvent.ACTION_CANCEL
                 else -> MotionEvent.ACTION_MOVE
             }
-            val synthetic = MotionEvent.obtain(
-                ev.downTime, ev.eventTime, action, ev.getX(i), ev.getY(i), ev.getMetaState()
-            )
-            // MotionEvent.obtain 造的单指事件指针 id 恒为 0，摇杆会把别的按键的合成流
-            // 当成自己那根手指而断开。真实 id 透传给 ControlLayout，摇杆据此认指针。
-            layout.setSyntheticPointerId(id)
-            try {
-                runCatching { layout.dispatchTouchEvent(synthetic) }
-            } finally {
-                layout.setSyntheticPointerId(-1)
-                synthetic.recycle()
+            sendSyntheticPointer(layout, target, id, action, x, y, ev)
+            if (action == MotionEvent.ACTION_UP) {
+                syntheticPointerTargets.remove(id)
+                // 兜底释放摇杆方向（控件自身已处理时再次调用为无操作）
+                layout.releaseJoystickKeys(id)
             }
+        }
+        if (syntheticPointerTargets.isNotEmpty()) {
+            // 自愈：清理已经消亡的指针
+            val live = HashSet<Int>(ev.pointerCount)
+            for (i in 0 until ev.pointerCount) live.add(ev.getPointerId(i))
+            syntheticPointerTargets.keys.retainAll(live)
+        }
+    }
+
+    /**
+     * 把窗口坐标的触点转换成目标控件局部坐标，构造单指事件直接投递给控件。
+     * 事件指针 id 恒为 0，真实指针 id 通过 ControlLayout.setSyntheticPointerId 透传
+     * （摇杆/按钮靠它区分不同手指的合成流）。
+     */
+    private fun sendSyntheticPointer(
+        layout: ControlLayout,
+        target: View,
+        pointerId: Int,
+        action: Int,
+        windowX: Float,
+        windowY: Float,
+        ev: MotionEvent
+    ) {
+        val loc = IntArray(2)
+        layout.getLocationInWindow(loc)
+        val localX = windowX - loc[0] - target.x
+        val localY = windowY - loc[1] - target.y
+        val synthetic = MotionEvent.obtain(
+            ev.downTime, ev.eventTime, action, localX, localY, ev.metaState
+        )
+        layout.setSyntheticPointerId(pointerId)
+        try {
+            runCatching { target.dispatchTouchEvent(synthetic) }
+        } finally {
+            layout.setSyntheticPointerId(-1)
+            synthetic.recycle()
         }
     }
 
