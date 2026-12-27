@@ -93,6 +93,9 @@ class InGameControlOverlay(
      */
     private var controlsWereVisible = true
 
+    /** 面板收起动画的延迟隐藏任务：延迟期间若又调用 showPanel 需取消，否则刚唤起的面板会被置 GONE */
+    private var hidePanelRunnable: Runnable? = null
+
     // 游戏内 HUD（参考 ZL2 GameBallContent + MemoryPreview 的结构与取数口径，UI 用 Verse 自身视觉）
     private var fpsView: TextView? = null
     private var memView: TextView? = null
@@ -977,6 +980,11 @@ class InGameControlOverlay(
 
     fun showPanel() {
         val view = panelView ?: return
+        // 已展开时不重复处理：重复调用会重复读取 isControlVisible（此时已被上一次隐藏为 false）
+        // 把 controlsWereVisible 覆盖成 false，收起面板后触控按钮永久消失
+        if (panelVisible) return
+        hidePanelRunnable?.let { view.removeCallbacks(it) }
+        hidePanelRunnable = null
         view.clearAnimation()
         view.visibility = View.VISIBLE
         view.bringToFront()
@@ -1006,7 +1014,9 @@ class InGameControlOverlay(
 
     fun hidePanel(animate: Boolean) {
         val view = panelView ?: return
-        if (view.visibility != View.VISIBLE) return
+        // 以 panelVisible 为准，而不是视图当前可见性：视图可能正处于延迟隐藏或异常状态，
+        // 只看 view.visibility 会提前 return，导致 panelVisible 永远停在 true、输入全被吞掉
+        if (!panelVisible) return
         if (animate) {
             leftBar?.let {
                 val slide = TranslateAnimation(0f, -dp(300f).toFloat(), 0f, 0f)
@@ -1018,8 +1028,15 @@ class InGameControlOverlay(
                 slide.duration = 180
                 it.startAnimation(slide)
             }
-            view.postDelayed({ view.visibility = View.GONE }, 180)
+            val hide = Runnable {
+                if (!panelVisible) view.visibility = View.GONE
+            }
+            hidePanelRunnable?.let { view.removeCallbacks(it) }
+            hidePanelRunnable = hide
+            view.postDelayed(hide, 180)
         } else {
+            hidePanelRunnable?.let { view.removeCallbacks(it) }
+            hidePanelRunnable = null
             view.visibility = View.GONE
         }
         panelVisible = false
@@ -1041,6 +1058,13 @@ class InGameControlOverlay(
     private val pointerStart = mutableMapOf<Int, Float>()
     private val pointerCurrent = mutableMapOf<Int, Float>()
     private var multiSwipeFired = false
+    /**
+     * 本次手势「刚刚达到双指下滑阈值」的一次性标记。
+     * 手势成立后 trackMultiTouch 会对同手势后续 MOVE 持续返回 true（用于消费事件、
+     * 不把剩余触摸传给游戏），但调用方只能在这一个标记为 true 时调 fireSwipe() 一次，
+     * 否则每个 MOVE 都会切换一次面板状态（唤起/收起刷屏）。
+     */
+    private var multiSwipeJustTriggered = false
     // 双指下滑灵敏度：110dp 较原三指的 140dp 更灵敏，但仍需明确下滑距离，避免双指普通操作误触
     private val swipeThreshold = 110f * density
 
@@ -1058,6 +1082,7 @@ class InGameControlOverlay(
                 pointerStart.clear()
                 pointerCurrent.clear()
                 multiSwipeFired = false
+                multiSwipeJustTriggered = false
                 val id = ev.getPointerId(0)
                 if (id !in skipPointerIds) {
                     pointerStart[id] = ev.getY(0)
@@ -1089,6 +1114,7 @@ class InGameControlOverlay(
                     }
                     if (n >= 2 && sum / n >= swipeThreshold) {
                         multiSwipeFired = true
+                        multiSwipeJustTriggered = true
                         return true
                     }
                 }
@@ -1098,11 +1124,28 @@ class InGameControlOverlay(
                 if (id !in skipPointerIds) {
                     pointerCurrent.remove(id)
                     pointerStart.remove(id)
-                    if (pointerStart.isEmpty()) multiSwipeFired = false
+                    if (pointerStart.isEmpty()) {
+                        multiSwipeFired = false
+                        multiSwipeJustTriggered = false
+                    }
                 }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                // 手势被系统打断（来电/弹窗/多任务）时同样复位，否则下一段手势会沿用旧状态
+                pointerStart.clear()
+                pointerCurrent.clear()
+                multiSwipeFired = false
+                multiSwipeJustTriggered = false
             }
         }
         return multiSwipeFired
+    }
+
+    /** 取走「刚刚触发双指下滑」的一次性标记；同一次手势只有首次返回 true */
+    fun consumeSwipeTrigger(): Boolean {
+        val triggered = multiSwipeJustTriggered
+        multiSwipeJustTriggered = false
+        return triggered
     }
 
     /** 遮罩 / 面板自身可见时的触摸：跟踪多指并响应双指下滑 */
@@ -1111,7 +1154,7 @@ class InGameControlOverlay(
         if (MenuSetting.showMenuBall) return false
         val fired = trackMultiTouch(ev)
         if (fired) {
-            fireSwipe()
+            if (consumeSwipeTrigger()) fireSwipe()
             return true
         }
         return false

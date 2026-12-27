@@ -3,6 +3,7 @@ package com.verse.explorer.app.ui.game
 import android.app.AlertDialog
 import android.content.DialogInterface
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -18,6 +19,8 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
@@ -292,6 +295,7 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
                 FrameLayout.LayoutParams.MATCH_PARENT
             ))
             setContentView(gameRoot)
+            installImeCloseWatcher()
 
             val overlayView = statusOverlay.createOverlay()
             addContentView(overlayView, android.widget.FrameLayout.LayoutParams(
@@ -573,9 +577,16 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
             //   · 双指下滑检测必须排除按钮指针：左手按键 + 右手滑动不会误触手势（2.1.21）。
             val buttonPointerIds = resolveButtonPointerIds(ev)
             // 启用悬浮球后双指下滑停用，不再跟踪手势（两条唤出通道互斥）
-            if (!MenuSetting.showMenuBall && inGameControl?.trackMultiTouch(ev, buttonPointerIds) == true) {
-                VerseLogger.debug("TOUCH consumed by 2-finger swipe", "Control")
-                inGameControl?.fireSwipe()
+            // trackMultiTouch 对同手势后续 MOVE 持续返回 true 用于消费事件，
+            // 但 fireSwipe 只能在刚刚达到阈值那一次调用，否则每个 MOVE 都会切换一次面板状态
+            val gameControl = inGameControl
+            if (!MenuSetting.showMenuBall &&
+                gameControl != null && gameControl.trackMultiTouch(ev, buttonPointerIds)
+            ) {
+                if (gameControl.consumeSwipeTrigger()) {
+                    VerseLogger.debug("TOUCH consumed by 2-finger swipe", "Control")
+                    gameControl.fireSwipe()
+                }
                 return true
             }
             // 按钮拖动/对话框交互依赖 Android 原生触摸捕获——DOWN 命中的按钮持续接收
@@ -800,6 +811,42 @@ class GameActivity : ComponentActivity(), FCLBridgeCallback, TextureView.Surface
         input.getLocationOnScreen(location)
         return ev.rawX >= location[0] && ev.rawX <= location[0] + input.width &&
             ev.rawY >= location[1] && ev.rawY <= location[1] + input.height
+    }
+
+    // ===================== 软键盘收起检测 =====================
+
+    private var lastImeVisible = false
+
+    /**
+     * 监听软键盘可见性：输入法被手势/系统收起按钮隐藏时（不经过返回键，onKeyPreIme 收不到），
+     * 及时结束游戏内快捷输入状态，避免「键盘关掉了还能打字」。
+     * IME 从可见变为不可见后延迟 100ms 再确认窗口仍有焦点，
+     * 避免弹窗失焦或切换界面瞬间的 insets 抖动误关输入状态；
+     * 确认后调用 TouchCharInput.disableActiveInput()（隐藏输入框、清焦点、复位活动状态）。
+     */
+    private fun installImeCloseWatcher() {
+        val decor = window.decorView
+        decor.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                val imeVisible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    decor.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+                } else {
+                    val r = Rect()
+                    decor.getWindowVisibleDisplayFrame(r)
+                    val rootHeight = decor.rootView.height
+                    rootHeight > 0 && rootHeight - r.bottom > rootHeight / 4
+                }
+                if (lastImeVisible && !imeVisible) {
+                    decor.postDelayed({
+                        if (window.decorView.hasWindowFocus() && TouchCharInput.isActive()) {
+                            TouchCharInput.disableActiveInput()
+                            VerseLogger.info("软键盘已收起，结束游戏内输入", "Input")
+                        }
+                    }, 100)
+                }
+                lastImeVisible = imeVisible
+            }
+        })
     }
 
     override fun onLog(log: String) {
