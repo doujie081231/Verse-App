@@ -20,7 +20,7 @@ import androidx.compose.ui.graphics.graphicsLayer
  */
 @Composable
 fun Modifier.verseItemAppear(index: Int, enabled: Boolean = true): Modifier {
-    if (!enabled) return this
+    if (!enabled || !LocalVerseMotionEnabled.current) return this
     var appeared by remember { mutableStateOf(false) }
     val delay = (index.coerceAtMost(6)) * 28
     val alpha by animateFloatAsState(

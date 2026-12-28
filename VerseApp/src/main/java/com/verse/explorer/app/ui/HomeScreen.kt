@@ -199,6 +199,10 @@ fun HomeScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        // 背景星尘粒子（ParticleEmitter，低密度、不拦截触摸，受「界面动效」总开关控制）
+        com.verse.explorer.app.ui.components.effects.VerseStarDust(
+            modifier = Modifier.matchParentSize()
+        )
         val hubState = HomeHubState(
             account = selectedAccount,
             currentVersion = selected,

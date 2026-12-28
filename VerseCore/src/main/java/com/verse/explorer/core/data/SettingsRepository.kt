@@ -77,6 +77,7 @@ object SettingsRepository {
         private const val KEY_BACKGROUND_OPACITY = "background_opacity"
         private const val KEY_SIDEBAR_GLASS = "sidebar_liquid_glass"
         private const val KEY_SIDEBAR_LABELS = "sidebar_show_labels"
+        private const val KEY_UI_MOTION_ENABLED = "ui_motion_enabled"
         private const val KEY_LOADER_STYLE = "loader_style"
         // 自定义加载动画（上传的表情包/GIF）内部文件路径，空=默认玫瑰曲线
         private const val KEY_LOADER_IMAGE_PATH = "loader_image_path"
@@ -588,6 +589,13 @@ object SettingsRepository {
 
     fun setSidebarGlass(enabled: Boolean) {
         prefs().edit().putBoolean(KEY_SIDEBAR_GLASS, enabled).apply()
+    }
+
+    /** 界面动效总开关（默认开）：关闭后停用界面进出场、粒子、彩带、聚光引导等装饰动效 */
+    fun getUiMotionEnabled(): Boolean = prefs().getBoolean(KEY_UI_MOTION_ENABLED, true)
+
+    fun setUiMotionEnabled(enabled: Boolean) {
+        prefs().edit().putBoolean(KEY_UI_MOTION_ENABLED, enabled).apply()
     }
 
     /** 加载动画样式：rose（玫瑰曲线）/ linear（线性）/ wave（波浪）/ dots（点阵）/ ring（圆环） */

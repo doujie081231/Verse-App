@@ -69,6 +69,10 @@ object VersePersonalization {
     var pageAnimSpeed by mutableStateOf(1f)
         private set
 
+    /** 界面动效总开关（默认开）：关闭后停用界面进出场、粒子、彩带、聚光引导等装饰动效 */
+    var uiMotionEnabled by mutableStateOf(true)
+        private set
+
     /** 侧边栏液态玻璃效果（Android 13+ 生效，默认关：实时着色器采样在低端机掉帧明显，可在设置开启） */
     var sidebarGlass by mutableStateOf(false)
         private set
@@ -121,6 +125,7 @@ object VersePersonalization {
         progressStyle = SettingsRepository.getProgressStyle()
         pageAnimStyle = SettingsRepository.getPageAnimStyle()
         pageAnimSpeed = SettingsRepository.getPageAnimSpeed()
+        uiMotionEnabled = SettingsRepository.getUiMotionEnabled()
         sidebarGlass = SettingsRepository.getSidebarGlass()
         sidebarLabels = SettingsRepository.getSidebarLabels()
         colorTheme = SettingsRepository.getThemeSelection()
@@ -225,6 +230,12 @@ object VersePersonalization {
     fun applySidebarGlass(enabled: Boolean) {
         sidebarGlass = enabled
         SettingsRepository.setSidebarGlass(enabled)
+    }
+
+    /** 界面动效总开关（立即生效：所有动效组件读取该状态） */
+    fun applyUiMotionEnabled(enabled: Boolean) {
+        uiMotionEnabled = enabled
+        SettingsRepository.setUiMotionEnabled(enabled)
     }
 
     fun applySidebarLabels(enabled: Boolean) {

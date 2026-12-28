@@ -8,7 +8,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.HorizontalDivider
@@ -36,6 +39,13 @@ import com.verse.explorer.app.data.MonthlySponsors
 import com.verse.explorer.app.data.SponsorsRepository
 import com.verse.explorer.app.ui.components.PcCard
 import com.verse.explorer.app.ui.components.SponsorStarMapDialog
+import com.verse.explorer.app.ui.components.effects.VerseBalloonHint
+import com.verse.explorer.app.ui.components.effects.VerseLottieBreath
+import com.verse.explorer.app.ui.components.effects.VerseOrbitalToggle
+import com.verse.explorer.app.ui.components.effects.VerseRiveMark
+import com.verse.explorer.app.ui.components.effects.VerseStarDust
+import com.verse.explorer.app.ui.components.effects.verseCloudyHalo
+import com.verse.explorer.app.ui.components.effects.verseKoreographyEntry
 import com.verse.explorer.app.ui.theme.VerseColors
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -115,7 +125,41 @@ fun AboutContent() {
         sponsors = SponsorsRepository.load(context)
     }
 
-    PcCard(title = "版本") {        Row(
+    // 顶部品牌动效：Rive 动画（点击切换尺寸）+ 星尘粒子 + 模糊光晕 + Lottie 呼吸点，
+    // 全部受设置项「界面动效」总开关控制（关闭时只剩静态 Rive/空白）。
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(136.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(VerseColors.PcBgCard),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(104.dp)
+                .background(
+                    Brush.radialGradient(
+                        listOf(VerseColors.PcAccent.copy(alpha = 0.45f), Color.Transparent)
+                    ),
+                    CircleShape
+                )
+                .verseCloudyHalo(26)
+        )
+        VerseStarDust(Modifier.matchParentSize())
+        VerseOrbitalToggle(modifier = Modifier.align(Alignment.Center)) {
+            VerseRiveMark(Modifier.size(62.dp))
+        }
+        VerseLottieBreath(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(12.dp)
+                .size(22.dp)
+        )
+    }
+    Spacer(Modifier.height(12.dp))
+
+    PcCard(title = "版本", modifier = Modifier.verseKoreographyEntry()) {        Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -126,11 +170,16 @@ fun AboutContent() {
                 color = VerseColors.PcTextPrimary,
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                fontSize = 13.sp,
-                color = VerseColors.PcTextSecondary
-            )
+            VerseBalloonHint(
+                "当前版本 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})，可在设置页检查更新"
+            ) { show ->
+                Text(
+                    "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    fontSize = 13.sp,
+                    color = VerseColors.PcTextSecondary,
+                    modifier = Modifier.clickable { show() }
+                )
+            }
         }
         Text(
             "面向 Android 的新一代 Minecraft 启动器",

@@ -230,6 +230,7 @@ fun ModpackInstallDialog(
         color = VerseColors.PcBgCard,
         modifier = Modifier.heightIn(max = 480.dp)
     ) {
+        Box {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -407,6 +408,12 @@ fun ModpackInstallDialog(
                     }
                 }
             }
+        }
+        // 安装完成撒花（ConfettiKit）：只在 DONE 时播放，受「界面动效」总开关控制
+        com.verse.explorer.app.ui.components.effects.ConfettiBurst(
+            play = done,
+            modifier = Modifier.matchParentSize()
+        )
         }
     }
 }
