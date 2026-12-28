@@ -409,7 +409,7 @@ fun ModpackInstallDialog(
                 }
             }
         }
-        // 安装完成撒花（ConfettiKit）：只在 DONE 时播放，受「界面动效」总开关控制
+        // 安装完成时撒彩带庆祝（ConfettiKit，限时 1.2 秒自然结束）
         com.verse.explorer.app.ui.components.effects.ConfettiBurst(
             play = done,
             modifier = Modifier.matchParentSize()

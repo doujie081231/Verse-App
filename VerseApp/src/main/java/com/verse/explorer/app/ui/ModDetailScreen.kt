@@ -1486,10 +1486,11 @@ fun ModDetailScreen(
                     ) { galleryView = null },
                 contentAlignment = Alignment.Center
             ) {
-                com.verse.explorer.app.ui.components.effects.VerseZoomableAsyncImage(
+                AsyncImage(
                     model = viewUrl,
-                    contentDescription = "查看大图",
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).padding(8.dp)
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().padding(8.dp)
                 )
             }
         }

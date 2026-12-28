@@ -1014,12 +1014,6 @@ fun SettingsScreen(navController: NavHostController) {
 
                     item {
                         PcCard(title = "界面效果") {
-                            // 界面动效总开关：控制所有界面装饰动效（列表/卡片入场、粒子、彩带、聚光引导、图片缩放等）
-                            PcSwitchRow(
-                                "界面动效",
-                                "关闭后停用界面过渡、粒子、彩带、聚光引导等装饰动效；不影响游戏内表现",
-                                VersePersonalization.uiMotionEnabled
-                            ) { VersePersonalization.applyUiMotionEnabled(it) }
                             // 下载进度条动画：右侧常驻实时预览，点开展开全部样式
                             com.verse.explorer.app.ui.components.ProgressStylePicker()
                             // 页面切换动画：样式 + 速度倍率（下一次导航生效）
@@ -1404,7 +1398,7 @@ fun SettingsScreen(navController: NavHostController) {
                         PcCard(title = "动效实验室") {
                             Column {
                                 Text(
-                                    text = "查看已接入的 UI 动效组件（Lottie / Rive / 粒子 / 模糊 / 聚光引导 / 气泡 / 底部弹层 / 骨架屏 / 彩带 / 拖拽排序 / 共享元素 / 图片缩放等）",
+                                    text = "查看已接入的 UI 动效组件（骨架屏、模糊、彩带、拖拽排序、共享元素转场、Lottie）",
                                     fontSize = 11.sp,
                                     color = VerseColors.PcTextMuted
                                 )

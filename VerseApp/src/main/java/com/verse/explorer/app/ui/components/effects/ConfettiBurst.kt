@@ -21,7 +21,7 @@ fun ConfettiBurst(
     play: Boolean,
     modifier: Modifier = Modifier
 ) {
-    if (!play || !LocalVerseMotionEnabled.current) return
+    if (!play) return
     val parties = remember {
         listOf(Party(emitter = Emitter(1200.milliseconds).perSecond(90)))
     }

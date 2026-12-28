@@ -36,7 +36,6 @@ import com.verse.explorer.app.ui.onboarding.AgreementScreen
 import com.verse.explorer.app.ui.onboarding.IntroScreen
 import com.verse.explorer.core.data.SettingsRepository
 import com.verse.explorer.app.data.VersePersonalization
-import com.verse.explorer.app.ui.components.effects.VerseMotionProvider
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.app.ui.theme.VerseExplorerTheme
 
@@ -207,7 +206,6 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = Color.Black
                 ) {
-                    VerseMotionProvider {
                     // 刘海避让：targetSdk 35 起系统强制 edge-to-edge，layoutInDisplayCutoutMode
                     // 会被系统覆盖成延伸模式（Android 15 起强制 edge-to-edge），
                     // 只在窗口层设置 NEVER 已经不再生效 —— 关闭「忽略刘海」后画面依旧铺满挖孔区。
@@ -346,7 +344,6 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                    }
                     }
                     }
                 }

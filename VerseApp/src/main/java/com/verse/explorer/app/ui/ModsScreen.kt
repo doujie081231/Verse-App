@@ -231,10 +231,13 @@ fun ModsScreen(
             val display = if (favOnly) favHits else results
             when {
                 uiState.isLoading && results.isEmpty() -> {
-                    // 首屏加载用骨架屏（compose-shimmer）占位，避免空白闪烁
-                    com.verse.explorer.app.ui.components.effects.ResourceListSkeleton(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)
-                    )
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        RoseLoader(
+                            modifier = Modifier.size(32.dp),
+                            size = 32.dp,
+                            color = VerseColors.PcAccent
+                        )
+                    }
                 }
                 uiState.error != null && results.isEmpty() -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
