@@ -28,8 +28,8 @@ android {
         applicationId = "com.verse.explorer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 297
-        versionName = "1.8.6"
+        versionCode = 298
+        versionName = "1.8.6-test1"
 
         // 把打包时选定的目标架构写进 BuildConfig，启动时与设备 ABI 比对，
         // 装错架构的包（例如 arm64 包跑在 32 位设备上）直接进错误页而不是闪退
@@ -223,6 +223,34 @@ dependencies {
     implementation("io.github.vinceglb:confettikit:0.8.0")
     // 列表/网格拖拽排序
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
+    // Lottie 动效（airbnb/lottie-android 的 Compose 模块）
+    implementation("com.airbnb.android:lottie-compose:6.7.1")
+    // 动态形状转场（skydoves/Orbital）：遮罩/形状滚动过渡
+    implementation("com.github.skydoves:orbital:0.4.0")
+    // 气泡提示（skydoves/Balloon）：带箭头与弹性动画的 tooltip
+    implementation("com.github.skydoves:balloon-compose:1.6.13")
+    // 可分段拖拽 BottomSheet（skydoves/FlexibleBottomSheet）
+    implementation("com.github.skydoves:flexible-bottomsheet-material3:0.4.0")
+    // 模糊/液态玻璃动效（skydoves/Cloudy）；0.7+ 需 Kotlin 2.4，锁定 0.6.1
+    implementation("com.github.skydoves:cloudy:0.6.1")
+    // 聚光引导/教练标记（svenjacobs/reveal）；5.x 需 Kotlin 2.4，锁定 4.2.0
+    implementation("com.svenjacobs.reveal:reveal-core:4.2.0")
+    // 占位加载效果（RevenueCat/placeholder-compose）
+    implementation("com.revenuecat.purchases:placeholder:1.0.4")
+    // 手势缩放/平移/下拉关闭（usuiat/Zoomable）；2.13+ 需 Kotlin 2.4，锁定 2.12.0
+    implementation("net.engawapg.lib:zoomable:2.12.0")
+    // 图片缩放/媒体组件（saket/telephoto）
+    implementation("me.saket.telephoto:zoomable:1.0.0-alpha02")
+    // iOS 风格动效组件：连续圆角 + 玻璃质感（feice11/mochi-compose）
+    implementation("io.github.feice11:mochi-compose:0.8.5")
+    // Canvas 粒子物理动效（PiotrPrus/ParticleEmitter）；1.1.0 需 Compose 1.11，锁定 1.0.5
+    implementation("io.github.piotrprus:particle-emitter:1.0.5")
+    // 动画编排 DSL（sagar-viradiya/koreography）
+    implementation("io.github.sagar-viradiya:koreography:0.3.0")
+    // 前后对比/过渡（SmartToolFactory/Compose-BeforeAfter，经 JitPack）
+    implementation("com.github.SmartToolFactory:Compose-BeforeAfter:1.2.1")
+    // Rive 矢量状态动画（muazkadan/Rive-CMP）；0.5+ 需 Kotlin 2.4，锁定 0.4.0
+    implementation("dev.muazkadan:rive-cmp:0.4.0")
     implementation("com.caverock:androidsvg-aar:1.4")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
