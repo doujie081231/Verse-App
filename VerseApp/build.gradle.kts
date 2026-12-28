@@ -109,7 +109,8 @@ android {
             useLegacyPackaging = true
             // lwjgl 动态库存在多来源重复(lwjgl-glfw-classes.jar + liblwjgl*.so):
             // lwjgl3-natives-release.aar 自带的 lwjgl native 与 jniLibs 中的产物重复,按列表去重
-            pickFirsts += listOf("**/liblwjgl*.so", "**/libfreetype.so", "**/libshaderc.so")
+            // rive-android 与 VerseLauncher 各带一份 libc++_shared.so（同一 NDK ABI，仅构建版本差几个字节）
+            pickFirsts += listOf("**/liblwjgl*.so", "**/libfreetype.so", "**/libshaderc.so", "**/libc++_shared.so")
         }
     }
 }
@@ -242,7 +243,10 @@ dependencies {
     // 图片缩放/媒体组件（saket/telephoto）
     implementation("me.saket.telephoto:zoomable:1.0.0-alpha02")
     // iOS 风格动效组件：连续圆角 + 玻璃质感（feice11/mochi-compose）
-    implementation("io.github.feice11:mochi-compose:0.8.5")
+    // 其自带的 backdrop 1.0.6 与项目已用的 backdrop-android 2.0.0 类重复，排除后共用 2.0.0
+    implementation("io.github.feice11:mochi-compose:0.8.5") {
+        exclude(group = "io.github.kyant0", module = "backdrop")
+    }
     // Canvas 粒子物理动效（PiotrPrus/ParticleEmitter）；1.1.0 需 Compose 1.11，锁定 1.0.5
     implementation("io.github.piotrprus:particle-emitter:1.0.5")
     // 动画编排 DSL（sagar-viradiya/koreography）
