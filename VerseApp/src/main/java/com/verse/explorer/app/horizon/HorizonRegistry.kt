@@ -8,10 +8,12 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 
 /** 注册表里一个可下载文件（schema 1 的 `versions[].file`） */
 data class RegistryFile(
@@ -45,7 +47,10 @@ data class RegistryProject(
     val tags: List<String>,
     val versions: List<RegistryVersion>,
 ) {
-    /** 原生模组要在设备上编译成 so，Android 端没有这个构建服务 */
+    /**
+     * 原生模组（`kind` 里带 native）现在也按 `.hmod` 成品发布，目录里带文件就能装。
+     * 这个字段只用于界面打「原生」标记。
+     */
     val isNative: Boolean get() = kind.contains("native", ignoreCase = true)
 
     /** 最新一个带文件的版本（索引里版本是新的在前） */
@@ -67,13 +72,10 @@ sealed class RegistryState {
 /**
  * Horizon 官方模组注册表客户端。
  *
- * 地址与引擎 `libhorizon.so` 里嵌的是同一个：
- * `https://horizon-rust.github.io/horizon-mods/index.json`。
- * 2026-11 下旬起该域名已 404（`horizon-rust` 组织不存在、Pages 站点被删），
- * Starling 仓库也有多条 open issue 报同一件事（#922 / #1012 / #1015）。
- *
- * 所以这里的定位是「注册表回来就能用」：拉不到就明确报告不可用，界面退回导入入口，
- * 不让用户对着一个转圈的按钮等。
+ * 官方地址仍是 `https://horizon-rust.github.io/horizon-mods/index.json`（2026-12 恢复，
+ * 已 646 个项目 / 7MB），但 GitHub Pages 在移动网络下很慢，所以先走本站镜像：
+ * `https://verselauncher.cn/download/horizon-mods-index.json.gz`（服务端每 15 分钟从官方
+ * 同步，只保留每个项目最新版本，gzip 约 120KB），镜像不可用再回退官方原址。
  *
  * 索引格式（schema 1）：
  * ```
@@ -87,11 +89,17 @@ sealed class RegistryState {
  */
 object HorizonRegistry {
 
-    /** 与引擎内置常量一致，改这里等于改数据源 */
     const val INDEX_URL = "https://horizon-rust.github.io/horizon-mods/index.json"
+
+    /** 本站裁剪镜像：体积小、国内直连；同步脚本在官网服务器 scripts/sync-horizon-mods-index.py */
+    const val MIRROR_URL = "https://verselauncher.cn/download/horizon-mods-index.json.gz"
+
+    /** 镜像在前、官方在后，逐个尝试 */
+    private val INDEX_CANDIDATES = listOf(MIRROR_URL, INDEX_URL)
 
     private const val CACHE_TTL_MS = 30 * 60 * 1000L
     private const val MAX_INDEX_BYTES = 16L * 1024 * 1024
+    private const val MAX_UNZIPPED_BYTES = 32L * 1024 * 1024
 
     /** 只接受这几个 host 的下载地址：注册表本身 + GitHub Release 的跳转目标 */
     private val ALLOWED_HOSTS = setOf(
@@ -103,8 +111,8 @@ object HorizonRegistry {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -137,8 +145,8 @@ object HorizonRegistry {
                 }
             }
 
-            val text = runCatching { fetchIndexText() }.getOrNull()
-            if (text == null) {
+            val fetched = runCatching { fetchIndex() }.getOrNull()
+            if (fetched == null) {
                 // 网络不通时退回旧缓存，比直接报错有用
                 val stale = runCatching { cache.readText() }.getOrNull()
                 if (stale != null) {
@@ -146,12 +154,10 @@ object HorizonRegistry {
                         return@withContext RegistryState.Available(it, fromCache = true)
                     }
                 }
-                return@withContext RegistryState.Unavailable("注册表无响应，地址已不可达")
+                return@withContext RegistryState.Unavailable("模组目录加载失败，镜像和官方源都试过了")
             }
 
-            val projects = parseIndex(text)
-                ?: return@withContext RegistryState.Unavailable("注册表返回的内容不是有效的索引")
-
+            val (text, projects) = fetched
             runCatching {
                 cache.parentFile?.mkdirs()
                 cache.writeText(text)
@@ -159,18 +165,56 @@ object HorizonRegistry {
             RegistryState.Available(projects, fromCache = false)
         }
 
-    private fun fetchIndexText(): String {
+    /** 依次尝试镜像与官方源，返回（原文, 解析结果）；全部失败抛异常 */
+    private fun fetchIndex(): Pair<String, List<RegistryProject>> {
+        var last: Throwable? = null
+        for (url in INDEX_CANDIDATES) {
+            try {
+                val text = fetchText(url)
+                val projects = parseIndex(text)
+                if (projects != null) return text to projects
+                last = IOException("索引内容无效：$url")
+            } catch (t: Throwable) {
+                last = t
+            }
+        }
+        throw last ?: IOException("没有可用的索引地址")
+    }
+
+    private fun fetchText(url: String): String {
         val request = Request.Builder()
-            .url(INDEX_URL)
+            .url(url)
             .header("User-Agent", UA)
             .header("Accept", "application/json")
             .build()
-        downloadClient.newCall(request).execute().use { resp ->
+        client.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             val body = resp.body ?: throw IOException("空响应")
-            if (body.contentLength() > MAX_INDEX_BYTES) throw IOException("索引过大")
-            return body.string()
+            // OkHttp 对带 Content-Encoding: gzip 的响应会自动解压；镜像文件是裸 .gz，需自行识别
+            val bytes = readLimited(body.byteStream(), MAX_INDEX_BYTES)
+            val json = if (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
+                GZIPInputStream(bytes.inputStream()).use { gz ->
+                    readLimited(gz, MAX_UNZIPPED_BYTES)
+                }
+            } else {
+                bytes
+            }
+            return String(json, Charsets.UTF_8)
         }
+    }
+
+    private fun readLimited(input: java.io.InputStream, limit: Long): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > limit) throw IOException("响应过大")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     /** 解析失败返回 null（格式变了或拿到的其实是 HTML 404 页） */
@@ -237,9 +281,6 @@ object HorizonRegistry {
         onProgress: (Float) -> Unit = {},
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
-            if (project.isNative) {
-                throw IOException("原生模组需要在本机编译，Verse 暂不支持")
-            }
             val file = version.file ?: throw IOException("该版本没有可下载的文件")
             val uri = file.url.toHttpUrlOrNull()
                 ?: throw IOException("下载地址无效")

@@ -88,11 +88,15 @@ internal fun RustModSource(
                 Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                RoseLoader(
-                    modifier = Modifier.size(28.dp),
-                    size = 28.dp,
-                    color = VerseColors.PcAccent
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    RoseLoader(
+                        modifier = Modifier.size(28.dp),
+                        size = 28.dp,
+                        color = VerseColors.PcAccent
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("正在加载 Rust 模组目录…", fontSize = 11.sp, color = VerseColors.PcTextMuted)
+                }
             }
 
             is RegistryState.Unavailable -> Box(
@@ -109,7 +113,7 @@ internal fun RustModSource(
                     )
                     Text(state.reason, fontSize = 12.sp, color = VerseColors.PcTextMuted)
                     Text(
-                        "注册表下线期间，请从 playhorizon.dev/mods 下载 .hmod 后点右上角「导入 .hmod」",
+                        "请检查网络后点重试，也可以从 playhorizon.dev/mods 下载 .hmod 后点右上角「导入 .hmod」",
                         fontSize = 10.sp,
                         color = VerseColors.PcTextMuted,
                         textAlign = TextAlign.Center,

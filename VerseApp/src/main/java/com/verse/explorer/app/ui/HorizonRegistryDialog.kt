@@ -51,8 +51,8 @@ internal sealed interface InstallUi {
 /**
  * Horizon 官方模组目录。
  *
- * 数据来自 [HorizonRegistry.INDEX_URL]，装完落到 `horizon-mods/`。目录拉不到时不进这个弹窗，
- * 模组页上会直接说明并只留「导入 .hmod」。
+ * 数据来自 [HorizonRegistry]（本站镜像优先、官方索引兜底），装完落到 `horizon-mods/`。
+ * 目录拉不到时模组页会直接说明并保留「导入 .hmod」入口。
  */
 @Composable
 fun HorizonRegistryDialog(
@@ -149,7 +149,7 @@ fun HorizonRegistryDialog(
                                 color = VerseColors.PcTextMuted
                             )
                             Text(
-                                "注册表下线期间，请从 playhorizon.dev/mods 下载 .hmod 后用「导入」安装",
+                                "请检查网络后点重试，或从 playhorizon.dev/mods 下载 .hmod 后用「导入」安装",
                                 fontSize = 10.sp,
                                 color = VerseColors.PcTextMuted,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -375,9 +375,9 @@ internal fun RegistryRow(
                 )
 
                 InstallUi.Idle -> {
-                    val enabled = project.installable != null && !project.isNative
+                    val enabled = project.installable != null
                     Text(
-                        if (project.isNative) "需编译" else "安装",
+                        if (enabled) "安装" else "暂无文件",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (enabled) VerseColors.PcOrange else VerseColors.PcTextMuted,

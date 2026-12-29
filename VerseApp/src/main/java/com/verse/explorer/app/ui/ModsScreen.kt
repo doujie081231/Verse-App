@@ -32,7 +32,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import coil.compose.AsyncImage
 import com.verse.explorer.app.horizon.HorizonInstall
-import com.verse.explorer.app.horizon.HorizonPrep
 import com.verse.explorer.app.horizon.HorizonRegistry
 import com.verse.explorer.app.horizon.RegistryState
 import com.verse.explorer.app.ui.components.RoseLoader
@@ -67,16 +66,15 @@ fun ModsScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
-    // Rust 版模组只认 .hmod：Modrinth 的 Fabric/Forge jar 既没有对应 API、也不被引擎解析，
-    // 所以这里不是「下载」而是「导入」——用户在 playhorizon.dev/mods 或作者仓库拿到文件后塞进来
-    val horizonInstalled = remember { HorizonPrep.isInstalled(context) }
-
-    // 在线目录：官方注册表（horizon-rust.github.io/horizon-mods/index.json）2026-11 起 404，
-    // 所以先探测再决定界面怎么显示，不让用户对着一个点不动的入口猜
+            // Rust 版模组只认 .hmod：Modrinth 的 Fabric/Forge jar 既没有对应 API、也不被引擎解析，
+            // 所以这里不是「下载」而是「导入」——用户在 playhorizon.dev/mods 或作者仓库拿到文件后塞进来
+    // 在线目录：镜像优先、官方索引兜底；进入 Rust 源时再加载，不打开不占流量
     var registryState by remember { mutableStateOf<RegistryState>(RegistryState.Checking) }
+    var registryProbed by remember { mutableStateOf(false) }
     var showRegistry by remember { mutableStateOf(false) }
-    LaunchedEffect(horizonInstalled) {
-        if (!horizonInstalled) return@LaunchedEffect
+    LaunchedEffect(rustSource) {
+        if (!rustSource || registryProbed) return@LaunchedEffect
+        registryProbed = true
         registryState = HorizonRegistry.probe(context)
     }
 
@@ -153,12 +151,10 @@ fun ModsScreen(
             // 搜索与筛选合并为单行；点开筛选时选项列表内联展开把底部顶下去
             // 筛选栏上移贴顶，start 缩进避开左上角悬浮导航钮，给列表腾出更多展示空间
             // 分类行右侧固定的「Rust 版」源切换：点一下整块列表换成 .hmod 目录
-            val rustTrailing: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? =
-                if (horizonInstalled) {
-                    { RustSourceToggle(active = rustSource) { rustSource = !rustSource } }
-                } else {
-                    null
-                }
+            // （不再要求 Rust 引擎已就绪，避免升级外置引擎后入口直接消失）
+            val rustTrailing: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = {
+                RustSourceToggle(active = rustSource) { rustSource = !rustSource }
+            }
             PcCompactFilterBar(
                 selects = listOf(
                     PcFilterSelect(uiState.selectedLoader, loaders.map { it to it }) { viewModel.setSelectedLoader(it) },
