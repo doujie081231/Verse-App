@@ -1,6 +1,10 @@
 import com.android.build.api.variant.FilterConfiguration.FilterType.ABI
 import com.android.build.gradle.tasks.MergeSourceSetFolders
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.io.SequenceInputStream
 import java.util.Properties
+import java.util.zip.GZIPInputStream
 
 plugins {
     id("com.android.application")
@@ -36,10 +40,10 @@ val unpackHorizonEngine = tasks.register("unpackHorizonEngine") {
         require(parts.isNotEmpty()) { "缺少 horizon-engine 引擎分片" }
         val out = horizonEngineJniDir.get().asFile.resolve("arm64-v8a/libhorizon.so")
         out.parentFile.mkdirs()
-        val seq = parts.drop(1).fold(parts.first().inputStream()) { acc, part ->
-            java.io.SequenceInputStream(acc, part.inputStream())
+        val seq: InputStream = parts.drop(1).fold<File, InputStream>(parts.first().inputStream()) { acc, part ->
+            SequenceInputStream(acc, part.inputStream())
         }
-        java.util.zip.GZIPInputStream(java.io.BufferedInputStream(seq, 1 shl 20)).use { input ->
+        GZIPInputStream(BufferedInputStream(seq, 1 shl 20)).use { input ->
             out.outputStream().buffered(1 shl 20).use { input.copyTo(it) }
         }
     }
