@@ -549,9 +549,13 @@ object HorizonPrep {
             target.parentFile?.mkdirs()
             val gz = File(target.parentFile, "libhorizon.so.gz.tmp")
             val soTmp = File(target.parentFile, "libhorizon.so.tmp")
-            // 软件内直接用镜像加速：先试公共 GitHub 镜像前缀，最后才直连 GitHub 源兜底
+            // 软件内直接用镜像加速：先试公共 GitHub 镜像前缀，最后才直连 GitHub 源兜底。
+            // gh-proxy.com / ghproxy.net 实测对 Release 资产支持 Range 且较稳，排在前面；
+            // 其余镜像与 GitHub 源依次兜底（镜像偶发不可达时不至于卡在死通道太久）。
+            val engineMirrors = listOf("https://gh-proxy.com/", "https://ghproxy.net/") +
+                MIRRORS.filterNot { it == "https://gh-proxy.com/" || it == "https://ghproxy.net/" }
             val candidates = buildList {
-                if (url.startsWith("https://github.com/")) MIRRORS.forEach { add(it + url) }
+                if (url.startsWith("https://github.com/")) engineMirrors.forEach { add(it + url) }
                 add(url)
             }.distinct()
             val errors = mutableListOf<String>()
