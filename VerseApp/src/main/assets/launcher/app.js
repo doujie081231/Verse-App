@@ -1303,12 +1303,12 @@ window.HorizonUI = {
     toast(t('Вход не выполнен: ', 'Sign-in failed: ') + error);
   },
   back() {
-    if (window.closeLayoutStudio && window.closeLayoutStudio()) return;
-    if (pickerOpen()) return closePicker();
-    const order = ['home', 'profile', 'settings', 'skins', 'mods', 'versions', 'news', 'controls'];
-    if (currentPage === 'controls') return go('settings');
-    if (currentPage && currentPage !== 'home') return go('home');
-    if (window.history.length > 1) window.history.back();
+    // 返回 true 表示页面内部已处理（关选择器 / 子页回退），false 表示已在主页、可退出回 Verse
+    if (window.closeLayoutStudio && window.closeLayoutStudio()) return true;
+    if (pickerOpen()) { closePicker(); return true; }
+    if (currentPage === 'controls') { go('settings'); return true; }
+    if (currentPage && currentPage !== 'home') { go('home'); return true; }
+    return false;
   },
   notify: s => toast(s),
   go: p => {
