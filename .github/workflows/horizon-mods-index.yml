@@ -1,0 +1,35 @@
+name: horizon-mods-index
+
+# 定时把 Horizon 官方模组目录裁剪后挂到本仓库 release（约 120KB gzip），
+# App 内通过 gh-proxy.com / ghproxy.net 等镜像源下载，官方地址只做兜底。
+
+on:
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build trimmed index
+        run: python3 .github/scripts/sync-horizon-mods-index.py out/horizon-mods-index.json.gz
+
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG=horizon-mods-index
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Horizon 模组目录镜像" \
+              --notes "自动同步自 horizon-rust.github.io/horizon-mods/index.json（裁剪为每项目最新版本，gzip）。App 通过镜像源下载。" \
+              --latest=false
+          fi
+          gh release upload "$TAG" out/horizon-mods-index.json.gz --clobber

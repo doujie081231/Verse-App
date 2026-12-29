@@ -73,9 +73,9 @@ sealed class RegistryState {
  * Horizon 官方模组注册表客户端。
  *
  * 官方地址仍是 `https://horizon-rust.github.io/horizon-mods/index.json`（2026-12 恢复，
- * 已 646 个项目 / 7MB），但 GitHub Pages 在移动网络下很慢，所以先走本站镜像：
- * `https://verselauncher.cn/download/horizon-mods-index.json.gz`（服务端每 15 分钟从官方
- * 同步，只保留每个项目最新版本，gzip 约 120KB），镜像不可用再回退官方原址。
+ * 已 646 个项目 / 7MB），但 GitHub Pages 在移动网络下很慢。本仓库 Actions 每半小时把它
+ * 裁剪成只含最新版本的小索引（约 120KB gzip），挂到 release `horizon-mods-index`，
+ * App 优先通过 gh-proxy.com / ghproxy.net 镜像下载，镜像都不行再回退官方原址。
  *
  * 索引格式（schema 1）：
  * ```
@@ -91,11 +91,17 @@ object HorizonRegistry {
 
     const val INDEX_URL = "https://horizon-rust.github.io/horizon-mods/index.json"
 
-    /** 本站裁剪镜像：体积小、国内直连；同步脚本在官网服务器 scripts/sync-horizon-mods-index.py */
-    const val MIRROR_URL = "https://verselauncher.cn/download/horizon-mods-index.json.gz"
+    /** 本仓库 release 里的裁剪索引（约 120KB gzip） */
+    private const val MIRROR_ASSET_URL =
+        "https://github.com/doujie081231/Verse-App/releases/download/horizon-mods-index/horizon-mods-index.json.gz"
 
-    /** 镜像在前、官方在后，逐个尝试 */
-    private val INDEX_CANDIDATES = listOf(MIRROR_URL, INDEX_URL)
+    /** 镜像源在前、官方原址在后，逐个尝试 */
+    private val INDEX_CANDIDATES = listOf(
+        "https://gh-proxy.com/$MIRROR_ASSET_URL",
+        "https://ghproxy.net/$MIRROR_ASSET_URL",
+        MIRROR_ASSET_URL,
+        INDEX_URL,
+    )
 
     private const val CACHE_TTL_MS = 30 * 60 * 1000L
     private const val MAX_INDEX_BYTES = 16L * 1024 * 1024
