@@ -531,7 +531,7 @@ object HorizonPrep {
 
     /**
      * 准备外置的 Rust 引擎（Horizon 0.4.9.7 起 145MB 的 libhorizon.so 不再随 APK 打包，
-     * 改从 GitHub Release 直链下载）。校验 gzip 包与解压后的 so 双重 SHA-256，失败自动换镜像。
+     * 走镜像加速从 GitHub Release 下载）。校验 gzip 包与解压后的 so 双重 SHA-256，失败自动换下一个镜像。
      */
     suspend fun ensureEngine(
         context: Context,
@@ -549,15 +549,16 @@ object HorizonPrep {
             target.parentFile?.mkdirs()
             val gz = File(target.parentFile, "libhorizon.so.gz.tmp")
             val soTmp = File(target.parentFile, "libhorizon.so.tmp")
+            // 软件内直接用镜像加速：先试公共 GitHub 镜像前缀，最后才直连 GitHub 源兜底
             val candidates = buildList {
-                add(url)
                 if (url.startsWith("https://github.com/")) MIRRORS.forEach { add(it + url) }
+                add(url)
             }.distinct()
             val errors = mutableListOf<String>()
             for (candidate in candidates) {
                 try {
                     gz.delete(); soTmp.delete()
-                    onProgress(Progress(Stage.ENGINE_DOWNLOAD, "下载 Rust 引擎…", 0f))
+                    onProgress(Progress(Stage.ENGINE_DOWNLOAD, "镜像下载 Rust 引擎…", 0f))
                     downloadTo(listOf(candidate), gz) { done, total ->
                         val denom = if (total > 0) total else meta.engineGzSize
                         val frac = if (denom > 0) done.toFloat() / denom else -1f
@@ -617,7 +618,7 @@ object HorizonPrep {
                     HorizonPrepLog.append(context, "引擎通道失败：${t.message}")
                 }
             }
-            error("Rust 引擎下载失败（已尝试 ${candidates.size} 个通道）：${errors.lastOrNull() ?: "未知错误"}")
+            error("Rust 引擎镜像下载失败（已尝试 ${candidates.size} 个通道）：${errors.lastOrNull() ?: "未知错误"}")
         }
     }
 

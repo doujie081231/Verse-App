@@ -15,5 +15,6 @@
   "engineGzSize": 65852136,
   "engineGzSha256": "9a0f7faf6728170d28e2dbfe4a9d1a7e32e4240fa11480ee88fcb2d9bd86067e",
   "engineSize": 145507584,
-  "engineSha256": "4c23cfa945735694209f813fe4fe43287dc6059e84e7df21b484f1573cd94d37"
+  "engineSha256": "4c23cfa945735694209f813fe4fe43287dc6059e84e7df21b484f1573cd94d37",
+  "engineUrlNote": "软件内优先走公共 GitHub 镜像前缀（ghfast/gh-proxy/ghproxy 等）下载，全部失败才直连 GitHub Release 兜底；下载后校验 gzip 与解压 so 的双重 SHA-256"
 }

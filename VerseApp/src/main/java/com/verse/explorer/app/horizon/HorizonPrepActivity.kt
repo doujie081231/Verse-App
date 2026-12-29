@@ -95,7 +95,7 @@ private fun HorizonPrepScreen(onFinished: () -> Unit) {
                 val ex = engineDownload.exceptionOrNull()
                 HorizonPrepLog.append(context, "失败: ${ex?.javaClass?.simpleName}: ${ex?.message}")
                 logTail = HorizonPrepLog.tail(6)
-                error = ex?.message ?: "下载 Rust 引擎失败"
+                error = ex?.message ?: "镜像下载 Rust 引擎失败"
                 running = false
                 return@launch
             }
@@ -155,7 +155,7 @@ private fun HorizonPrepScreen(onFinished: () -> Unit) {
         ),
         StepState(
             "下载 Rust 引擎",
-            "约 66MB（解压后 145MB），GitHub Release 直链，失败自动换镜像",
+            "约 66MB（解压后 145MB），软件内走镜像加速下载，失败自动换下一个镜像",
             done = stage.ordinal > HorizonPrep.Stage.ENGINE_DOWNLOAD.ordinal,
             active = stage == HorizonPrep.Stage.ENGINE_DOWNLOAD
         ),
