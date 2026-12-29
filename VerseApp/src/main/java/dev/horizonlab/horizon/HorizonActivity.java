@@ -51,6 +51,9 @@ public class HorizonActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // 真实引擎已在 super.onCreate 里由装载壳 dlopen；这里把它登记进 Java 侧 native 库列表，
+        // 供 nativeText / nativeKey / nativeImeInset 等 Java 声明的 native 方法解析
+        EngineLibrary.ensureLoaded(getApplicationContext());
         // The game is its own process (":game"): the launcher survives a crash and shows it.
         CrashInfo.install(getApplicationContext());
         CrashInfo.begin(getApplicationContext());

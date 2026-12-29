@@ -85,6 +85,20 @@ private fun HorizonPrepScreen(onFinished: () -> Unit) {
                 running = false
                 return@launch
             }
+            val engineDownload = HorizonPrep.ensureEngine(context) { p ->
+                stage = p.stage
+                detail = p.text
+                if (p.fraction >= 0f) fraction = p.fraction
+                logTail = HorizonPrepLog.tail(6)
+            }
+            if (engineDownload.isFailure) {
+                val ex = engineDownload.exceptionOrNull()
+                HorizonPrepLog.append(context, "失败: ${ex?.javaClass?.simpleName}: ${ex?.message}")
+                logTail = HorizonPrepLog.tail(6)
+                error = ex?.message ?: "下载 Rust 引擎失败"
+                running = false
+                return@launch
+            }
             val engine = HorizonPrep.runEngineSetup(context) { p ->
                 stage = p.stage
                 detail = p.text
@@ -138,6 +152,12 @@ private fun HorizonPrepScreen(onFinished: () -> Unit) {
                 stage == HorizonPrep.Stage.SERVER_JAR ||
                 stage == HorizonPrep.Stage.DATAGEN ||
                 stage == HorizonPrep.Stage.PACK
+        ),
+        StepState(
+            "下载 Rust 引擎",
+            "约 66MB（解压后 145MB），GitHub Release 直链，失败自动换镜像",
+            done = stage.ordinal > HorizonPrep.Stage.ENGINE_DOWNLOAD.ordinal,
+            active = stage == HorizonPrep.Stage.ENGINE_DOWNLOAD
         ),
         StepState(
             "准备游戏文件",

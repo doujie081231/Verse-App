@@ -71,6 +71,7 @@ public class SetupActivity extends Activity
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        EngineLibrary.ensureLoaded(getApplicationContext());
         Storage.prepareUserDirs(this);
         Ui.immersive(this);
         File chosen = Storage.chosen(this);

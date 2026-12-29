@@ -56,6 +56,7 @@ public final class HorizonBridge {
 
     HorizonBridge(LauncherActivity a) {
         this.a = a;
+        EngineLibrary.ensureLoaded(a.getApplicationContext());
     }
 
     private File home() {

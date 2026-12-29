@@ -1,10 +1,7 @@
 import com.android.build.api.variant.FilterConfiguration.FilterType.ABI
 import com.android.build.gradle.tasks.MergeSourceSetFolders
-import java.io.BufferedInputStream
-import java.io.InputStream
 import java.io.SequenceInputStream
 import java.util.Properties
-import java.util.zip.GZIPInputStream
 
 plugins {
     id("com.android.application")
@@ -24,31 +21,6 @@ if (System.getProperty("arch") == null) {
     localProperties.getProperty("arch")?.let { System.setProperty("arch", it) }
 }
 
-// Rust 版引擎 libhorizon.so 解压：0.4.9.7 的 arm64 产物 145.5MB，超过 GitHub 单文件 100MB 上限，
-// 仓库里以 gzip（约 66MB）再按 32MB 切成 3 片保存（GitHub API 单 blob 上传上限），
-// 构建前拼接解压到生成的 jniLibs 目录参与打包
-val horizonEngineJniDir = layout.buildDirectory.dir("generated/horizonEngineJni")
-val unpackHorizonEngine = tasks.register("unpackHorizonEngine") {
-    val engineDir = layout.projectDirectory.dir("horizon-engine")
-    inputs.files(
-        fileTree(engineDir) { include("libhorizon.so.gz.part*") }.files.sortedBy { it.name }
-    )
-    outputs.dir(horizonEngineJniDir)
-    doLast {
-        val parts = engineDir.asFile.listFiles { f -> f.name.startsWith("libhorizon.so.gz.part") }
-            ?.sortedBy { it.name }.orEmpty()
-        require(parts.isNotEmpty()) { "缺少 horizon-engine 引擎分片" }
-        val out = horizonEngineJniDir.get().asFile.resolve("arm64-v8a/libhorizon.so")
-        out.parentFile.mkdirs()
-        val seq: InputStream = parts.drop(1).fold<File, InputStream>(parts.first().inputStream()) { acc, part ->
-            SequenceInputStream(acc, part.inputStream())
-        }
-        GZIPInputStream(BufferedInputStream(seq, 1 shl 20)).use { input ->
-            out.outputStream().buffered(1 shl 20).use { input.copyTo(it) }
-        }
-    }
-}
-
 android {
     namespace = "com.verse.explorer.app"
     compileSdk = 37
@@ -57,8 +29,8 @@ android {
         applicationId = "com.verse.explorer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 301
-        versionName = "1.8.7-test1"
+        versionCode = 302
+        versionName = "1.8.7-test2"
 
         // 把打包时选定的目标架构写进 BuildConfig，启动时与设备 ABI 比对，
         // 装错架构的包（例如 arm64 包跑在 32 位设备上）直接进错误页而不是闪退
@@ -127,12 +99,6 @@ android {
         checkReleaseBuilds = false
     }
 
-    sourceSets {
-        getByName("main") {
-            jniLibs.srcDir(horizonEngineJniDir)
-        }
-    }
-
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -159,9 +125,6 @@ androidComponents {
 
                 val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
                 afterEvaluate {
-                    tasks.named("merge${variantName}JniLibFolders").configure {
-                        dependsOn(unpackHorizonEngine)
-                    }
                     val task =
                         tasks.named("merge${variantName}Assets").get() as MergeSourceSetFolders
                     // 指定 arch 时,把该属性声明为 merge assets 的输入,使 JRE 运行时按架构重新过滤

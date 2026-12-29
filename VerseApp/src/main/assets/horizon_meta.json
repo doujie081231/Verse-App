@@ -10,5 +10,10 @@
   "apkSize": 69324928,
   "derivedUrl": "https://github.com/doujie081231/Verse-App/releases/download/derived-2475e4970651/horizon-derived.zip",
   "derivedUrlNote": "派生包 v5（对应 Horizon 0.4.9.7 输出格式，36 文件）：主地址走 GitHub Release，国内直连失败时由 HorizonPrep 自动改走公共镜像前缀；随包也内置同一份 v5 包兜底",
-  "derivedUrlFallback": ""
+  "derivedUrlFallback": "",
+  "engineUrl": "https://github.com/doujie081231/Verse-App/releases/download/horizon-engine-0.4.9.7/libhorizon.so.gz",
+  "engineGzSize": 65852136,
+  "engineGzSha256": "9a0f7faf6728170d28e2dbfe4a9d1a7e32e4240fa11480ee88fcb2d9bd86067e",
+  "engineSize": 145507584,
+  "engineSha256": "4c23cfa945735694209f813fe4fe43287dc6059e84e7df21b484f1573cd94d37"
 }

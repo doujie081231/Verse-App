@@ -65,6 +65,8 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // 启动器页面经 HorizonBridge 调 SetupActivity 的原生方法（设置/安装进度），先挂上真实引擎
+        EngineLibrary.ensureLoaded(getApplicationContext());
         Ui.immersive(this);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);

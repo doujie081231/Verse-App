@@ -120,6 +120,7 @@ final class Msa {
      * A refused refresh token signs the account out (the player has to sign in again).
      */
     static String refresh(Context c) {
+        EngineLibrary.ensureLoaded(c.getApplicationContext());
         final long expected;
         final String refresh;
         final String id;

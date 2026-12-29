@@ -32,7 +32,17 @@ object HorizonLauncher {
         /** 派生包下载地址（官网静态托管，国内直连）；为空时只能手动导入 */
         val derivedUrl: String = "",
         /** GitHub 原始资产地址：主地址不可用时经镜像兜底 */
-        val derivedUrlFallback: String = ""
+        val derivedUrlFallback: String = "",
+        /** 外置引擎下载地址（libhorizon.so.gz），0.4.9.7 起引擎不随 APK 打包 */
+        val engineUrl: String = "",
+        /** 引擎 gzip 包大小（字节） */
+        val engineGzSize: Long = 0,
+        /** 引擎 gzip 包 SHA-256 */
+        val engineGzSha256: String = "",
+        /** 解压后的 libhorizon.so 大小（字节） */
+        val engineSize: Long = 0,
+        /** 解压后的 libhorizon.so SHA-256 */
+        val engineSha256: String = ""
     )
 
     fun readMeta(context: Context): HorizonMeta? = runCatching {
@@ -62,7 +72,7 @@ object HorizonLauncher {
                     "so=${so.exists()}/${so.length()}, derived=${HorizonPrep.hasDerivedPack(context)}"
             )
         }
-        val target = if (HorizonPrep.isEngineReady(context)) {
+        val target = if (HorizonPrep.isEngineReady(context) && HorizonPrep.isEngineAvailable(context)) {
             dev.horizonlab.horizon.LauncherActivity::class.java
         } else {
             HorizonPrepActivity::class.java

@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
  */
 object HorizonPrep {
 
-    enum class Stage { CHECK, VERSION_JSON, SERVER_JAR, DATAGEN, PACK, ENGINE, READY }
+    enum class Stage { CHECK, VERSION_JSON, SERVER_JAR, DATAGEN, PACK, ENGINE_DOWNLOAD, ENGINE, READY }
 
     data class Progress(
         val stage: Stage,
@@ -149,10 +149,31 @@ object HorizonPrep {
 
     fun derivedZip(context: Context): File = File(dataDir(context), "horizon-derived.zip")
 
+    /** 真实引擎文件位置：APK 里只有装载壳，真正的 libhorizon.so 下载到这里由壳 dlopen */
+    fun engineFile(context: Context): File = File(dataDir(context), "horizon-engine/libhorizon.so")
+
+    /**
+     * 引擎是否可用：文件大小与 horizon_meta.json 一致，且下载时校验过的摘要与元数据匹配。
+     *
+     * 首次下载并校验通过后把摘要写入 horizon_state；之后只做 O(1) 的大小与标记比对，
+     * 避免每次启动对 145MB 文件重算 SHA-256。
+     */
+    fun isEngineAvailable(context: Context): Boolean {
+        val meta = runCatching { HorizonLauncher.readMeta(context) }.getOrNull() ?: return false
+        val file = engineFile(context)
+        if (!file.isFile) return false
+        if (meta.engineSize > 0 && file.length() != meta.engineSize) return false
+        val expected = meta.engineSha256.trim()
+        if (expected.isEmpty()) return meta.engineSize > 0
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_ENGINE_VERIFIED, "") == expected
+    }
+
     private const val PREFS = "horizon_state"
     private const val KEY_INSTALLED = "installed"
     private const val KEY_REPAIRED_049 = "repaired_049"
     private const val KEY_REPAIRED_0497 = "repaired_0497"
+    private const val KEY_ENGINE_VERIFIED = "engine_verified_sha256"
 
     /** 与内置引擎（Horizon 0.4.9.7）配套的派生包输出格式版本：horizon-prepare.json 的 output_version */
     const val DERIVED_OUTPUT_VERSION = 5
@@ -238,7 +259,7 @@ object HorizonPrep {
      * 那是把 81MB 的引擎 so 加载进 UI 进程再问一句，既慢又有失败风险；一旦它返回 0，
      * 界面就以为没装过，于是每次进软件点「下载」都会把 700MB 重下一遍。
      */
-    fun isInstalled(context: Context): Boolean = isEngineReady(context)
+    fun isInstalled(context: Context): Boolean = isEngineReady(context) && isEngineAvailable(context)
 
     /**
      * 把随包的中文语言表放进引擎的资源根。
@@ -331,6 +352,8 @@ object HorizonPrep {
         val targets = linkedSetOf(
             File(home, "resources"),
             File(home, ".horizon-setup"),
+            // 外置引擎与游戏资源一起删，避免「删掉了却还占 145MB」
+            File(home, "horizon-engine"),
         )
         runCatching {
             targets += File(dev.horizonlab.horizon.Storage.appDir(context), "resources")
@@ -342,6 +365,10 @@ object HorizonPrep {
             if (!deleted && dir.exists()) ok = false
         }
         runCatching { markInstalled(context, false) }
+        runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_ENGINE_VERIFIED).apply()
+        }
         // 引擎的资源索引还在的话不能假装删掉了，否则列表里这条不会消失
         if (ok && isEngineReady(context)) ok = false
         ok
@@ -502,6 +529,112 @@ object HorizonPrep {
         }
     }
 
+    /**
+     * 准备外置的 Rust 引擎（Horizon 0.4.9.7 起 145MB 的 libhorizon.so 不再随 APK 打包，
+     * 改从 GitHub Release 直链下载）。校验 gzip 包与解压后的 so 双重 SHA-256，失败自动换镜像。
+     */
+    suspend fun ensureEngine(
+        context: Context,
+        onProgress: (Progress) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val target = engineFile(context)
+            if (isEngineAvailable(context)) {
+                onProgress(Progress(Stage.ENGINE_DOWNLOAD, "Rust 引擎已就绪（${target.length() / 1048576}MB）", 1f))
+                return@runCatching target
+            }
+            val meta = HorizonLauncher.readMeta(context) ?: error("缺少 Rust 引擎元数据")
+            val url = meta.engineUrl.trim()
+            if (url.isEmpty()) error("未配置 Rust 引擎下载地址")
+            target.parentFile?.mkdirs()
+            val gz = File(target.parentFile, "libhorizon.so.gz.tmp")
+            val soTmp = File(target.parentFile, "libhorizon.so.tmp")
+            val candidates = buildList {
+                add(url)
+                if (url.startsWith("https://github.com/")) MIRRORS.forEach { add(it + url) }
+            }.distinct()
+            val errors = mutableListOf<String>()
+            for (candidate in candidates) {
+                try {
+                    gz.delete(); soTmp.delete()
+                    onProgress(Progress(Stage.ENGINE_DOWNLOAD, "下载 Rust 引擎…", 0f))
+                    downloadTo(listOf(candidate), gz) { done, total ->
+                        val denom = if (total > 0) total else meta.engineGzSize
+                        val frac = if (denom > 0) done.toFloat() / denom else -1f
+                        onProgress(
+                            Progress(
+                                Stage.ENGINE_DOWNLOAD,
+                                if (denom > 0) "下载 Rust 引擎 ${done / 1048576} / ${denom / 1048576} MB"
+                                else "下载 Rust 引擎 ${done / 1048576} MB",
+                                frac
+                            )
+                        )
+                    }
+                    if (meta.engineGzSize > 0 && gz.length() != meta.engineGzSize) {
+                        error("引擎包大小不符：${gz.length()} / ${meta.engineGzSize}")
+                    }
+                    if (meta.engineGzSha256.isNotBlank() &&
+                        !sha256Of(gz).equals(meta.engineGzSha256.trim(), ignoreCase = true)
+                    ) {
+                        error("引擎包校验失败")
+                    }
+                    onProgress(Progress(Stage.ENGINE_DOWNLOAD, "解压 Rust 引擎…", 1f))
+                    var written = 0L
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    java.util.zip.GZIPInputStream(gz.inputStream().buffered(1 shl 20)).use { input ->
+                        soTmp.outputStream().buffered(1 shl 20).use { out ->
+                            val buf = ByteArray(1 shl 20)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                digest.update(buf, 0, n)
+                                written += n
+                            }
+                        }
+                    }
+                    if (meta.engineSize > 0 && written != meta.engineSize) {
+                        error("引擎解压大小不符：$written / ${meta.engineSize}")
+                    }
+                    val soSha = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (meta.engineSha256.isNotBlank() &&
+                        !soSha.equals(meta.engineSha256.trim(), ignoreCase = true)
+                    ) {
+                        error("引擎校验失败：$soSha")
+                    }
+                    if (target.exists()) target.delete()
+                    if (!soTmp.renameTo(target)) error("引擎写入失败")
+                    gz.delete()
+                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putString(KEY_ENGINE_VERIFIED, meta.engineSha256.trim())
+                        .apply()
+                    HorizonPrepLog.append(context, "Rust 引擎已就绪：${target.length()} B（sha256 $soSha）")
+                    onProgress(Progress(Stage.ENGINE_DOWNLOAD, "Rust 引擎已就绪", 1f))
+                    return@runCatching target
+                } catch (t: Throwable) {
+                    runCatching { gz.delete(); soTmp.delete() }
+                    errors += "${t.message}"
+                    HorizonPrepLog.append(context, "引擎通道失败：${t.message}")
+                }
+            }
+            error("Rust 引擎下载失败（已尝试 ${candidates.size} 个通道）：${errors.lastOrNull() ?: "未知错误"}")
+        }
+    }
+
+    /** 流式计算文件 SHA-256（小写十六进制） */
+    private fun sha256Of(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered(1 shl 20).use { input ->
+            val buf = ByteArray(1 shl 20)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     /** 交给引擎下载/解包约 700MB 游戏文件，进度来自 nativeStatus() */
     suspend fun runEngineSetup(
         context: Context,
@@ -509,6 +642,8 @@ object HorizonPrep {
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val data = dataDir(context)
+            // 真实引擎要挂进当前进程的 ClassLoader，SetupActivity 的 nativeStart/nativeStatus 才能解析
+            runCatching { dev.horizonlab.horizon.EngineLibrary.ensureLoaded(context) }
             if (isEngineReady(context)) {
                 onProgress(Progress(Stage.READY, "游戏文件已就绪", 1f))
                 return@runCatching

@@ -39,6 +39,7 @@ public class SetupService extends Service implements Runnable {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        EngineLibrary.ensureLoaded(getApplicationContext());
         Notification n = build(Ui.t("Подготовка", "Preparing"), 0, true, true);
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
