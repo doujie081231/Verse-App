@@ -152,6 +152,10 @@ object HorizonPrep {
     private const val PREFS = "horizon_state"
     private const val KEY_INSTALLED = "installed"
     private const val KEY_REPAIRED_049 = "repaired_049"
+    private const val KEY_REPAIRED_0497 = "repaired_0497"
+
+    /** 与内置引擎（Horizon 0.4.9.7）配套的派生包输出格式版本：horizon-prepare.json 的 output_version */
+    const val DERIVED_OUTPUT_VERSION = 5
 
     /**
      * 0.4.9 收编后的一次性修复：
@@ -163,11 +167,59 @@ object HorizonPrep {
     fun repairAfterEngineUpgrade(context: Context) {
         migrateLegacyHome(context)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_REPAIRED_049, false)) return
-        listOf("safe-mode.txt", "launch.pending", "vulkan-driver.pending").forEach { name ->
-            runCatching { File(context.filesDir, name).delete() }
+        if (!prefs.getBoolean(KEY_REPAIRED_049, false)) {
+            listOf("safe-mode.txt", "launch.pending", "vulkan-driver.pending").forEach { name ->
+                runCatching { File(context.filesDir, name).delete() }
+            }
+            prefs.edit().putBoolean(KEY_REPAIRED_049, true).apply()
         }
-        prefs.edit().putBoolean(KEY_REPAIRED_049, true).apply()
+        if (!prefs.getBoolean(KEY_REPAIRED_0497, false)) {
+            upgradeDerivedDataToV5(context)
+            prefs.edit().putBoolean(KEY_REPAIRED_0497, true).apply()
+        }
+    }
+
+    /**
+     * 0.4.9.7 把派生包输出格式升到 v5（block-behaviours / mob-data / render-definitions 等 6 个派生
+     * 数据文件有变化）。已就绪的旧资源不必重下 700MB：直接用随包内置的 v5 派生包覆盖 resources 根下
+     * 的派生数据文件，并替换旧的 horizon-derived.zip；未就绪的设备照旧走正常准备流程。
+     */
+    private fun upgradeDerivedDataToV5(context: Context) {
+        runCatching {
+            val data = dataDir(context)
+            val resources = File(data, "resources")
+            val prep = File(resources, "horizon-prepare.json")
+            val version = runCatching {
+                JsonParser.parseString(prep.readText()).asJsonObject.get("output_version")?.asInt
+            }.getOrNull()
+            if (resources.isDirectory && version != null && version < DERIVED_OUTPUT_VERSION) {
+                val zip = File(data, "horizon-derived.zip")
+                if (!isValidDerivedPack(zip)) copyBundledDerivedPack(context, zip)
+                overlayBundledDerived(context, resources)
+                HorizonPrepLog.append(context, "派生数据已从 v$version 升级到 v$DERIVED_OUTPUT_VERSION")
+            }
+            val zip = File(data, "horizon-derived.zip")
+            if (zip.isFile && !isValidDerivedPack(zip)) copyBundledDerivedPack(context, zip)
+        }.onFailure { HorizonPrepLog.append(context, "升级派生数据失败: ${it.message}") }
+    }
+
+    /** 把随包内置的派生包（v5）文件覆盖写入已有 resources 根，不触碰 700MB 游戏资源 */
+    private fun overlayBundledDerived(context: Context, resources: File) {
+        val root = resources.canonicalFile
+        context.assets.open("horizon/horizon-derived.zip").use { raw ->
+            java.util.zip.ZipInputStream(raw).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    if (entry.isDirectory) continue
+                    val rel = entry.name.replace('\\', '/').trimStart('/')
+                    if (rel.isEmpty() || rel.contains("..")) continue
+                    val target = File(root, rel).canonicalFile
+                    if (!target.path.startsWith(root.path + File.separator)) continue
+                    target.parentFile?.mkdirs()
+                    target.outputStream().use { zis.copyTo(it) }
+                }
+            }
+        }
     }
 
     /** 准备流程跑完一次后置位，避免每次都重新探测（探测要加载引擎 so） */
@@ -222,14 +274,27 @@ object HorizonPrep {
         java.util.zip.ZipFile(file).use { zip ->
             var res = false
             var facts = false
+            var prepareVersion = -1
             val it = zip.entries()
             while (it.hasMoreElements()) {
-                val name = it.nextElement().name
+                val entry = it.nextElement()
+                val name = entry.name
                 if (name == "horizon-resources.json" || name.endsWith("/horizon-resources.json")) res = true
                 if (name == "facts.json" || name.endsWith("/facts.json")) facts = true
-                if (res && facts) break
+                if (!entry.isDirectory &&
+                    (name == "horizon-prepare.json" || name.endsWith("/horizon-prepare.json"))
+                ) {
+                    prepareVersion = runCatching {
+                        zip.getInputStream(entry).use { input ->
+                            JsonParser.parseReader(input.reader(Charsets.UTF_8))
+                                .asJsonObject.get("output_version")?.asInt ?: -1
+                        }
+                    }.getOrDefault(-1)
+                }
+                if (res && facts && prepareVersion >= 0) break
             }
-            res && facts
+            // 输出格式必须与内置引擎配套（v5），旧版派生包引擎不兼容，按不可用处理
+            res && facts && prepareVersion == DERIVED_OUTPUT_VERSION
         }
     }.getOrDefault(false)
 

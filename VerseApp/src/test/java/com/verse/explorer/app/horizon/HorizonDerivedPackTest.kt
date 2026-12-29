@@ -23,12 +23,14 @@ class HorizonDerivedPackTest {
     @get:Rule
     val temp = TemporaryFolder()
 
-    private fun zipOf(vararg names: String): File {
+    private fun zipOf(vararg names: String, entries: Map<String, String> = emptyMap()): File {
         val file = File(temp.newFolder(), "horizon-derived.zip")
+        val prepare = entries["horizon-prepare.json"]
+            ?: """{"output_version":${HorizonPrep.DERIVED_OUTPUT_VERSION}}"""
         ZipOutputStream(file.outputStream()).use { out ->
-            names.forEach { name ->
+            (names.toList() + "horizon-prepare.json").forEach { name ->
                 out.putNextEntry(ZipEntry(name))
-                out.write("{}".toByteArray())
+                out.write((if (name.endsWith("horizon-prepare.json")) prepare else entries[name] ?: "{}").toByteArray())
                 out.closeEntry()
             }
         }
@@ -36,7 +38,7 @@ class HorizonDerivedPackTest {
     }
 
     @Test
-    fun `含两个关键文件才算可用`() {
+    fun `含关键文件且输出版本匹配才算可用`() {
         val file = zipOf("horizon-resources.json", "facts.json", "registries.json")
 
         assertTrue(HorizonPrep.isValidDerivedPack(file))
@@ -47,6 +49,30 @@ class HorizonDerivedPackTest {
         val file = zipOf("derived/horizon-resources.json", "derived/facts.json")
 
         assertTrue(HorizonPrep.isValidDerivedPack(file))
+    }
+
+    @Test
+    fun `旧输出格式的派生包判为不可用`() {
+        val file = zipOf(
+            "horizon-resources.json", "facts.json",
+            entries = mapOf("horizon-prepare.json" to """{"output_version":4}""")
+        )
+
+        assertFalse(HorizonPrep.isValidDerivedPack(file))
+    }
+
+    @Test
+    fun `缺少派生包版本信息判为不可用`() {
+        val file = File(temp.newFolder(), "horizon-derived.zip")
+        ZipOutputStream(file.outputStream()).use { out ->
+            listOf("horizon-resources.json", "facts.json").forEach { name ->
+                out.putNextEntry(ZipEntry(name))
+                out.write("{}".toByteArray())
+                out.closeEntry()
+            }
+        }
+
+        assertFalse(HorizonPrep.isValidDerivedPack(file))
     }
 
     @Test
