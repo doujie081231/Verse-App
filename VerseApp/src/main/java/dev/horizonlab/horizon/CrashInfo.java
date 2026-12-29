@@ -42,7 +42,7 @@ final class CrashInfo {
         return new File(c.getFilesDir(), "game.running");
     }
 
-    /** The game process starts: marks it running, forgets the last crash. Called in :horizon. */
+    /** The game process starts: marks it running, forgets the last crash. Called in :game. */
     static void begin(Context c) {
         last(c).delete();
         try {
@@ -245,7 +245,7 @@ final class CrashInfo {
     /** Everything, for "copy the log". */
     String everything(Context c) {
         StringBuilder sb = new StringBuilder(header()).append("\n\n").append(stackText());
-        sb.append("\nHorizon launcher 0.4.9, Android ").append(Build.VERSION.RELEASE).append(", ")
+        sb.append("\nHorizon launcher 0.4.9.2, Android ").append(Build.VERSION.RELEASE).append(", ")
                 .append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
         sb.append("World saved before the crash: ").append(saved ? "yes" : "no").append('\n');
         return sb.toString();
@@ -258,7 +258,7 @@ final class CrashInfo {
 
     private static String logTail(Context c) {
         try {
-            File log = new File(Storage.home(c), "logs/latest.log");
+            File log = Storage.userFile(c, "logs/latest.log");
             if (!log.isFile()) return "";
             try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
                 long n = Math.min(r.length(), 12000);

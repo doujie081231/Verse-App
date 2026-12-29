@@ -37,7 +37,6 @@ public class SetupActivity extends Activity
         System.loadLibrary("horizon");
     }
 
-    /** 启动器侧准备流程调用：以下三个 native 入口对外开放（原为包内可见） */
     public static native int nativeReady(String home);
     static native String nativeDefaultUrl();
     public static native void nativeStart(String home, String derivedUrl);
@@ -72,6 +71,8 @@ public class SetupActivity extends Activity
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Storage.prepareUserDirs(this);
+        Ui.immersive(this);
         File chosen = Storage.chosen(this);
         if (chosen != null && !Storage.granted(this)) {
             // The Horizon folder was chosen, but the access to it is gone (revoked, or a backup
@@ -303,6 +304,10 @@ public class SetupActivity extends Activity
         if (e.contains("No space") || e.contains("ENOSPC")) {
             return Ui.t("Закончилось место на телефоне.", "The phone ran out of space.");
         }
+        if (e.startsWith("Wrong derived pack")) {
+            return Ui.t("horizon-derived.zip от другой версии игры. Удалите его из папки игры (или импортируйте подходящий) и нажмите «Повторить».",
+                    "horizon-derived.zip is for another game version. Delete it from the game folder (or import the right one) and tap Retry.");
+        }
         if (e.startsWith("No derived pack")) {
             return Ui.t("Не найден пакет данных Horizon. Положите horizon-derived.zip в папку игры и нажмите «Повторить».",
                     "The Horizon data pack was not found. Put horizon-derived.zip in the game folder and tap Retry.");
@@ -398,8 +403,6 @@ public class SetupActivity extends Activity
 
     /** The game files are ready: the launcher (the mock's screen). */
     private void launch() {
-        // 文件就绪后一律进启动器（0.4.9 的 WebView 启动器），由它在页面里点「开始游戏」
-        // 再跳 HorizonActivity；SetupActivity 只保留给首次下载与旧链接。
         startActivity(new Intent(this, LauncherActivity.class));
         finish();
     }
@@ -427,5 +430,11 @@ public class SetupActivity extends Activity
     protected void onDestroy() {
         handler.removeCallbacks(this);
         super.onDestroy();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) Ui.immersive(this);
     }
 }

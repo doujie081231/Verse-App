@@ -77,6 +77,23 @@ object HorizonPrep {
     }
 
     /**
+     * 引擎数据目录（resources、派生包、安装状态）：始终是应用专属目录。
+     *
+     * 0.4.9.7 起用户目录（存档、模组、资源包、日志）可在授予「所有文件访问」后放到
+     * 存储根的 `/sdcard/Horizon`，而游戏资源仍留在 `Android/data/.../files`（壳层
+     * `SetupActivity.dataHome()` / `Storage.appDir()` 传给 nativeStart 的正是这里）。
+     * 判定就绪、投放派生包与语言表都必须用这个目录，不能用会切到公共目录的 home()。
+     */
+    fun dataDir(context: Context): File {
+        migrateLegacyHome(context)
+        return runCatching { dev.horizonlab.horizon.Storage.appDir(context) }
+            .getOrElse {
+                val base = context.getExternalFilesDir(null) ?: context.filesDir
+                base.apply { mkdirs() }
+            }
+    }
+
+    /**
      * 把旧布局 `files/horizon/` 下的内容搬回 `files/` 根。
      *
      * 1.5.14-test1~test3 曾把家目录放在 `files/horizon` 子目录里，而 0.4.9 引擎的资源目录
@@ -130,7 +147,7 @@ object HorizonPrep {
         }
     }
 
-    fun derivedZip(context: Context): File = File(home(context), "horizon-derived.zip")
+    fun derivedZip(context: Context): File = File(dataDir(context), "horizon-derived.zip")
 
     private const val PREFS = "horizon_state"
     private const val KEY_INSTALLED = "installed"
@@ -179,7 +196,7 @@ object HorizonPrep {
      * 这里补一份 `assets/horizon/lang/zh_cn.json`（上游语言表的简体中文版），只写一次。
      */
     fun ensureLangPack(context: Context): Boolean {
-        val dest = File(File(File(home(context), "resources"), "assets/horizon/lang"), "zh_cn.json")
+        val dest = File(File(File(dataDir(context), "resources"), "assets/horizon/lang"), "zh_cn.json")
         val bytes = runCatching {
             context.assets.open("horizon/lang/zh_cn.json").use { it.readBytes() }
         }.getOrNull() ?: return false
@@ -227,7 +244,7 @@ object HorizonPrep {
      * 且没有 `.horizon-setup-incomplete`（引擎在准备开始写、结束时最后删）。
      */
     fun isEngineReady(context: Context): Boolean {
-        val resources = File(home(context), "resources")
+        val resources = File(dataDir(context), "resources")
         return File(resources, "horizon-resources.json").isFile &&
             File(resources, "facts.json").isFile &&
             // asset-index.json 是 index 阶段落的，用来排除「只有派生包、还没下资源」的半成品
@@ -245,7 +262,7 @@ object HorizonPrep {
      * @return 是否全部删成功；文件被占用时返回 false，让界面如实提示。
      */
     suspend fun deleteGameFiles(context: Context): Boolean = withContext(Dispatchers.IO) {
-        val home = home(context)
+        val home = dataDir(context)
         val targets = linkedSetOf(
             File(home, "resources"),
             File(home, ".horizon-setup"),
@@ -426,7 +443,7 @@ object HorizonPrep {
         onProgress: (Progress) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val home = home(context)
+            val data = dataDir(context)
             if (isEngineReady(context)) {
                 onProgress(Progress(Stage.READY, "游戏文件已就绪", 1f))
                 return@runCatching
@@ -436,7 +453,7 @@ object HorizonPrep {
             // nativeStart 会阻塞到准备结束；进度靠 nativeStatus 轮询
             Thread {
                 runCatching {
-                    dev.horizonlab.horizon.SetupActivity.nativeStart(home.absolutePath, "")
+                    dev.horizonlab.horizon.SetupActivity.nativeStart(data.absolutePath, "")
                 }
             }.start()
 

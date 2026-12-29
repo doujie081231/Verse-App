@@ -78,7 +78,7 @@ public final class HorizonBridge {
         try {
             return a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName;
         } catch (Exception e) {
-            return "0.4.9";
+            return "0.4.9.2";
         }
     }
 
@@ -101,7 +101,7 @@ public final class HorizonBridge {
     private JSONObject stateJson() throws Exception {
         JSONObject o = new JSONObject();
         o.put("version", version());
-        o.put("home", home().getAbsolutePath());
+        o.put("home", Storage.displayDir(a).getAbsolutePath());
         o.put("shared", Storage.inShared(a));
         o.put("granted", Storage.granted(a));
         o.put("ready", setupReady());
@@ -177,11 +177,12 @@ public final class HorizonBridge {
         s.put("preset", graphics.getOrDefault("preset", "balanced"));
         s.put("lodDistance", intOf(graphics.get("lodDistance"), 0));
         s.put("targetFps", intOf(graphics.get("targetFps"), 0));
-        s.put("frameGeneration", isTimewarp(graphics.get("frameGeneration")) ? "timewarp" : "off");
+        s.put("frameGeneration", frameGeneration(graphics.get("frameGeneration")));
         s.put("dynamicResolution", "true".equals(graphics.get("dynamicResolution")));
         s.put("folder", Storage.inShared(a) ? "shared" : "private");
         s.put("hideNav", !"show".equals(HorizonActivity.screenFile(a, "navbar.txt", "hide")));
         s.put("cutout", HorizonActivity.screenFile(a, "cutout.txt", "short"));
+        s.put("viaHorizon", new File(a.getFilesDir(), "viahorizon.txt").isFile());
         return s;
     }
 
@@ -219,7 +220,7 @@ public final class HorizonBridge {
     private JSONArray packsJson() {
         JSONArray out = new JSONArray();
         for (String folder : new String[] {"shaderpacks", "resourcepacks"}) {
-            File dir = new File(home(), folder);
+            File dir = Storage.userFile(a, folder);
             File[] files = dir.listFiles();
             if (files == null) continue;
             Arrays.sort(files, new Comparator<File>() {
@@ -244,7 +245,7 @@ public final class HorizonBridge {
 
     private JSONArray worldsJson() {
         JSONArray out = new JSONArray();
-        File[] dirs = new File(home(), "saves").listFiles();
+        File[] dirs = Storage.userFile(a, "saves").listFiles();
         if (dirs == null) return out;
         Arrays.sort(dirs, new Comparator<File>() {
             public int compare(File x, File y) {
@@ -322,6 +323,12 @@ public final class HorizonBridge {
                 case "saveLayout":
                     saveLayout(payload.optString("name", ""), payload.optJSONObject("layout"));
                     break;
+                case "saveTouchSkin":
+                    saveTouchSkin(payload.optJSONObject("images"));
+                    break;
+                case "fetchTexture":
+                    fetchTexture(payload.optString("path", ""), id);
+                    return;
                 case "getPadBinds":
                     if (id != null) a.respond(id, padBinds());
                     return;
@@ -441,13 +448,284 @@ public final class HorizonBridge {
             toast(Ui.t("Сначала загрузите файлы игры.", "Download the game files first."));
             return;
         }
+        final List<String[]> jars = missingJars();
+        if (jars.isEmpty()) {
+            startGame();
+            return;
+        }
+        if (!fetchingJars.compareAndSet(false, true)) {
+            toast(Ui.t("Файлы мода ещё скачиваются…", "The mod's files are still downloading…"));
+            return;
+        }
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    for (String[] jar : jars) fetchJarOrSwitchOff(jar);
+                } finally {
+                    fetchingJars.set(false);
+                }
+                startGame();
+            }
+        }, "horizon-mod-jars").start();
+    }
+
+    private void startGame() {
         a.runOnUiThread(new Runnable() {
             public void run() {
-                Intent i = new Intent(a, HorizonActivity.class);
-                i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                a.startActivity(i);
+                if (restartIfStyleChanged()) {
+                    // The dying process needs a moment to go before the game starts again.
+                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                        public void run() {
+                            startGameWhenFree(0);
+                        }
+                    }, 700);
+                } else {
+                    startGameWhenFree(0);
+                }
             }
         });
+    }
+
+    /**
+     * The game reads the button style (touch_skin/) once, when it starts, but picks up a new
+     * layout while it runs. A game left open in the background therefore kept the style it
+     * started with (the worded PC keys) under a layout picked later (Bedrock). When the style
+     * on disk is not the one the running game loaded (HorizonActivity writes its hash at start),
+     * the game process is ended so Play starts it again with the right one.
+     */
+    private boolean restartIfStyleChanged() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) a.getSystemService(android.content.Context.ACTIVITY_SERVICE);
+            List<android.app.ActivityManager.RunningAppProcessInfo> ps = am == null ? null : am.getRunningAppProcesses();
+            if (ps == null) return false;
+            String game = a.getPackageName() + ":game";
+            for (android.app.ActivityManager.RunningAppProcessInfo p : ps) {
+                if (!game.equals(p.processName)) continue;
+                File mark = new File(home(), SKIN_LOADED);
+                String loaded = mark.isFile() ? new String(readAll(mark), StandardCharsets.UTF_8).trim() : "";
+                if (!loaded.equals(skinHash(home()))) {
+                    toast(Ui.t("Стиль кнопок изменился: игра запускается заново.", "The button style changed: the game restarts."));
+                    android.os.Process.killProcess(p.pid);
+                    return true;
+                }
+                return false;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    /** The game process's record of the style it loaded (written by HorizonActivity). */
+    static final String SKIN_LOADED = "touch_skin.loaded";
+
+    /** A fingerprint of the button style folder: names and bytes of its PNGs, none when empty. */
+    static String skinHash(File home) {
+        try {
+            File[] files = new File(home, TOUCH_SKIN).listFiles();
+            if (files == null || files.length == 0) return "none";
+            java.util.Arrays.sort(files);
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-1");
+            for (File f : files) {
+                if (!f.getName().endsWith(".png")) continue;
+                md.update(f.getName().getBytes(StandardCharsets.UTF_8));
+                md.update(readAll(f));
+            }
+            StringBuilder out = new StringBuilder();
+            for (byte b : md.digest()) out.append(String.format("%02x", b));
+            return out.toString();
+        } catch (Exception e) {
+            return "none";
+        }
+    }
+
+    private static byte[] readAll(File f) throws java.io.IOException {
+        java.io.FileInputStream in = new java.io.FileInputStream(f);
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        } finally {
+            in.close();
+        }
+    }
+
+    /**
+     * The game runs in a task of its own (the launcher, singleTask, used to share one with it
+     * and closed it whenever it came up). A game that is closing still has its process for a
+     * moment, saving the world, and the native side can't start twice in one process: a game
+     * started into it hung on a black screen. So it starts once that process is gone: it gets
+     * 2 s to end by itself, then it is killed (its exit can hang), and the game starts at most
+     * 5 s after the tap.
+     */
+    private void startGameWhenFree(final int tries) {
+        int pid = closingGamePid();
+        if (pid != 0 && tries < 20) {
+            if (tries == 0) toast(Ui.t("Игра ещё закрывается…", "The game is still closing…"));
+            if (tries == 8 || tries == 14) android.os.Process.killProcess(pid);
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                public void run() {
+                    startGameWhenFree(tries + 1);
+                }
+            }, 250);
+            return;
+        }
+        Intent i = new Intent(a, HorizonActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        a.startActivity(i);
+    }
+
+    /** The game's process while it has no game screen (it is ending), else 0. */
+    private int closingGamePid() {
+        android.app.ActivityManager am = (android.app.ActivityManager) a.getSystemService(android.content.Context.ACTIVITY_SERVICE);
+        if (am == null) return 0;
+        try {
+            for (android.app.ActivityManager.AppTask t : am.getAppTasks()) {
+                android.content.ComponentName base = t.getTaskInfo().baseActivity;
+                if (base != null && base.getClassName().endsWith(".HorizonActivity")) return 0;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        List<android.app.ActivityManager.RunningAppProcessInfo> ps = am.getRunningAppProcesses();
+        if (ps == null) return 0;
+        String game = a.getPackageName() + ":game";
+        for (android.app.ActivityManager.RunningAppProcessInfo p : ps) {
+            if (game.equals(p.processName)) return p.pid;
+        }
+        return 0;
+    }
+
+    // ---- a mod's original jar --------------------------------------------------------------
+
+    private final java.util.concurrent.atomic.AtomicBoolean fetchingJars = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * What a mod may not carry itself (Create's pictures and models) its manifest names as the original Java jar, by
+     * SHA-512, in a [[jar]] table. The game reads it from jars/&lt;sha512&gt;.jar, and the launcher puts it there before the
+     * start, as the desktop's does. Those not there yet, of the mods that are on: {mod id, mod name, sha512, url or ""}.
+     */
+    private List<String[]> missingJars() {
+        List<String[]> out = new ArrayList<>();
+        Map<String, String> on = modList();
+        File[] files = Storage.userFile(a, "horizon-mods").listFiles();
+        if (files == null) return out;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().toLowerCase(Locale.ROOT).endsWith(".hmod")) continue;
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(f)) {
+                ZipEntry manifest = zip.getEntry("horizon-mod.toml");
+                if (manifest == null) continue;
+                String id = "";
+                String name = "";
+                String table = "";
+                List<String[]> jars = new ArrayList<>();
+                for (String line : readEntry(zip, manifest).split("\n")) {
+                    String t = line.trim();
+                    if (t.startsWith("[")) {
+                        table = t;
+                        if (t.startsWith("[[jar]]")) jars.add(new String[] {"", "", "", ""});
+                    } else if (table.isEmpty() && t.matches("id\\s*=.*")) {
+                        id = tomlValue(t);
+                    } else if (table.isEmpty() && t.matches("name\\s*=.*")) {
+                        name = tomlValue(t);
+                    } else if (table.startsWith("[[jar]]") && t.matches("sha512\\s*=.*")) {
+                        jars.get(jars.size() - 1)[2] = tomlValue(t).toLowerCase(Locale.ROOT);
+                    } else if (table.startsWith("[[jar]]") && t.matches("url\\s*=.*")) {
+                        jars.get(jars.size() - 1)[3] = tomlValue(t);
+                    }
+                }
+                if (!"true".equals(on.get(id))) continue;
+                for (String[] jar : jars) {
+                    if (!jar[2].matches("[0-9a-f]{128}") || jarFile(jar[2]).isFile()) continue;
+                    out.add(new String[] {id, name.isEmpty() ? id : name, jar[2], jar[3]});
+                }
+            } catch (Exception ignored) {
+                // A file the game can't read either: it says why itself.
+            }
+        }
+        return out;
+    }
+
+    private File jarFile(String sha512) {
+        return new File(new File(home(), "jars"), sha512 + ".jar");
+    }
+
+    /** The jar is fetched, or its mod switched off and the player told: with the mod on and no jar the game can't start. */
+    private void fetchJarOrSwitchOff(String[] jar) {
+        if (jarFile(jar[2]).isFile()) return;
+        toast(Ui.t("Скачиваю файлы мода «" + jar[1] + "». Это один раз, потом игра запустится сама.",
+                "Downloading the files of \"" + jar[1] + "\". This happens once; the game starts by itself after it."));
+        try {
+            fetchJar(jar[2], jar[3]);
+        } catch (Exception e) {
+            android.util.Log.w("Horizon", "jar of " + jar[0] + ": " + e);
+            setMod(jar[0], false);
+            toast(Ui.t("Не удалось скачать файлы мода «" + jar[1] + "». Игра запустится без него; включите мод снова, когда будет интернет.",
+                    "Could not download the files of \"" + jar[1] + "\". The game starts without it; switch the mod on again once you are online."));
+        }
+    }
+
+    /** From `url`, else Modrinth's file of that SHA-512; kept only when the bytes have it. */
+    private void fetchJar(String sha512, String url) throws Exception {
+        if (url.isEmpty()) {
+            JSONArray files;
+            java.net.HttpURLConnection c = open("https://api.modrinth.com/v2/version_file/" + sha512 + "?algorithm=sha512");
+            try (InputStream in = c.getInputStream()) {
+                ByteArrayOutputStream text = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0 && text.size() < (1 << 20)) text.write(buf, 0, n);
+                files = new JSONObject(new String(text.toByteArray(), StandardCharsets.UTF_8)).getJSONArray("files");
+            } finally {
+                c.disconnect();
+            }
+            for (int i = 0; i < files.length(); i++) {
+                JSONObject file = files.getJSONObject(i);
+                if (sha512.equalsIgnoreCase(file.getJSONObject("hashes").optString("sha512"))) url = file.getString("url");
+            }
+            if (url.isEmpty()) throw new java.io.IOException("no file of this hash");
+        }
+        File to = jarFile(sha512);
+        File part = new File(to.getParentFile(), sha512 + ".part");
+        if (!to.getParentFile().isDirectory() && !to.getParentFile().mkdirs()) throw new java.io.IOException("no jars folder");
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-512");
+        java.net.HttpURLConnection c = open(url);
+        try (InputStream in = c.getInputStream(); java.io.OutputStream file = new java.io.FileOutputStream(part)) {
+            byte[] buf = new byte[1 << 16];
+            long size = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                size += n;
+                if (size > (512L << 20)) throw new java.io.IOException("too big");
+                md.update(buf, 0, n);
+                file.write(buf, 0, n);
+            }
+        } catch (Exception e) {
+            part.delete();
+            throw e;
+        } finally {
+            c.disconnect();
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte x : md.digest()) hex.append(String.format(Locale.ROOT, "%02x", x));
+        if (!sha512.contentEquals(hex) || !part.renameTo(to)) {
+            part.delete();
+            throw new java.io.IOException("not the file asked for");
+        }
+    }
+
+    /** A server that stops answering ends the wait: the player is looking at the launcher. */
+    private static java.net.HttpURLConnection open(String url) throws java.io.IOException {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(20000);
+        c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("User-Agent", "Horizon (Android)");
+        if (c.getResponseCode() != 200) {
+            c.disconnect();
+            throw new java.io.IOException("HTTP " + c.getResponseCode());
+        }
+        return c;
     }
 
     private void download() {
@@ -643,6 +921,13 @@ public final class HorizonBridge {
                     Files.write(new File(a.getFilesDir(), "cutout.txt").toPath(), ((value.equals("never") || value.equals("always") ? value : "short") + "\n").getBytes(StandardCharsets.UTF_8));
                     a.runOnUiThread(new Runnable() { public void run() { HorizonActivity.applyCutout(a); } });
                     return;
+                case "viaHorizon": {
+                    // ViaHorizon (joining 1.20.2-26.2 servers): the game reads files/viahorizon.txt at start.
+                    File via = new File(a.getFilesDir(), "viahorizon.txt");
+                    if ("true".equals(value)) Files.write(via.toPath(), "on\n".getBytes(StandardCharsets.UTF_8));
+                    else via.delete();
+                    return;
+                }
                 case "renderer":
                     setKey(graphics, "graphicsApi", value.equals("opengl") ? "opengl" : value.equals("vulkan") ? "vulkan" : "auto");
                     break;
@@ -680,7 +965,7 @@ public final class HorizonBridge {
                     setKey(graphics, "lodDistance", clamp(value, 0, 4096));
                     break;
                 case "frameGeneration":
-                    setKey(graphics, "frameGeneration", isTimewarp(value) ? "timewarp" : "off");
+                    setKey(graphics, "frameGeneration", frameGeneration(value));
                     break;
                 case "dynamicResolution":
                     setKey(graphics, "dynamicResolution", "true".equals(value) ? "true" : "false");
@@ -713,7 +998,7 @@ public final class HorizonBridge {
         List<String[]> out = new ArrayList<>();
         String[][] dirs = {{"mods", "native"}, {"horizon-native-mods", "native"}, {"horizon-mods", "content"}};
         for (String[] d : dirs) {
-            File dir = new File(home(), d[0]);
+            File dir = Storage.userFile(a, d[0]);
             File[] files = dir.listFiles();
             if (files == null) continue;
             Arrays.sort(files, new Comparator<File>() {
@@ -751,6 +1036,8 @@ public final class HorizonBridge {
             if (contentManifest != null) {
                 for (String line : readEntry(zip, contentManifest).split("\n")) {
                     String t = line.trim();
+                    // The mod's own id and name come before the first table: a [[jar]] has an id too.
+                    if (t.startsWith("[")) break;
                     if (t.startsWith("id")) out.put("id", tomlValue(t));
                     else if (t.startsWith("name")) out.put("name", tomlValue(t));
                 }
@@ -830,7 +1117,7 @@ public final class HorizonBridge {
     private void removeFile(String folder, String file) {
         if (file.isEmpty() || file.contains("/") || file.contains("..")) return;
         if (!Arrays.asList("mods", "horizon-mods", "horizon-native-mods", "shaderpacks", "resourcepacks").contains(folder)) return;
-        File f = new File(new File(home(), folder), file);
+        File f = new File(Storage.userFile(a, folder), file);
         if (!f.isFile() || !f.delete()) {
             toast(Ui.t("Не удалось удалить файл.", "Could not delete the file."));
             throw new RuntimeException("delete failed");
@@ -920,6 +1207,12 @@ public final class HorizonBridge {
                     result.put("text", readAll(uri, 1 << 20));
                     break;
                 }
+                case "buttonImage": {
+                    byte[] png = readBytes(uri, 1 << 20);
+                    if (png.length < 8 || png[1] != 'P' || png[2] != 'N' || png[3] != 'G') throw new Exception(Ui.t("Нужен PNG.", "A PNG is needed."));
+                    result.put("png", "data:image/png;base64," + android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP));
+                    break;
+                }
                 case "font": {
                     byte[] bytes = readBytes(uri, 16 << 20);
                     String name = displayName(uri);
@@ -990,7 +1283,7 @@ public final class HorizonBridge {
             staging.delete();
             throw new Exception(Ui.t("это не .hnmod, .hmod, .hshader или zip", "not a .hnmod, .hmod, .hshader or zip"));
         }
-        File dir = new File(home(), folder);
+        File dir = Storage.userFile(a, folder);
         dir.mkdirs();
         File out = new File(dir, name);
         if (!staging.renameTo(out)) {
@@ -1066,7 +1359,7 @@ public final class HorizonBridge {
         String name = label == null ? "" : label.trim();
         if (name.isEmpty()) name = "Imported world";
         name = name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_");
-        File saves = new File(home(), "saves");
+        File saves = Storage.userFile(a, "saves");
         saves.mkdirs();
         File target = new File(saves, name);
         for (int i = 2; target.exists() && i < 100; i++) target = new File(saves, name + " (" + i + ")");
@@ -1150,7 +1443,7 @@ public final class HorizonBridge {
         if (name == null || !safeName(name) || name.contains("..")) {
             throw new Exception(Ui.t("Некорректное имя мира", "Invalid world name"));
         }
-        File world = new File(new File(home(), "saves"), name);
+        File world = new File(Storage.userFile(a, "saves"), name);
         if (!world.isDirectory()) throw new Exception(Ui.t("Мир не найден", "World not found"));
         return world;
     }
@@ -1198,7 +1491,7 @@ public final class HorizonBridge {
         if (to == null || !safeName(to) || to.contains("..")) {
             throw new Exception(Ui.t("Некорректное имя мира", "Invalid world name"));
         }
-        File dst = new File(new File(home(), "saves"), to);
+        File dst = new File(Storage.userFile(a, "saves"), to);
         if (dst.exists()) throw new Exception(Ui.t("Мир с таким именем уже есть.", "A world with that name already exists."));
         if (!from.renameTo(dst)) {
             throw new Exception(Ui.t("Не удалось переименовать мир.", "Could not rename the world."));
@@ -1236,6 +1529,100 @@ public final class HorizonBridge {
             prefs().edit().putString("layoutName", name).apply();
         } catch (Exception e) {
             toast(Ui.t("Не удалось сохранить раскладку: ", "Could not save the layout: ") + e.getMessage());
+        }
+    }
+
+
+    /**
+     * Bedrock's button textures for the launcher: downloads one PNG of Mojang's public
+     * bedrock-samples (textures/ui or textures/gui/controls) on the app side, so the page does not
+     * depend on the WebView being able to fetch and read cross-origin images. Answers
+     * { png: base64 } or { error }. Nothing is bundled in the APK.
+     */
+    private void fetchTexture(String path, final String id) {
+        final String p = path == null ? "" : path;
+        new Thread(new Runnable() {
+            public void run() {
+                JSONObject result = new JSONObject();
+                try {
+                    if (!p.matches("(ui|gui/controls)/[A-Za-z0-9_-]{1,48}\\.png")) throw new java.io.IOException("bad path");
+                    byte[] png = null;
+                    Exception last = null;
+                    String[] urls = {
+                        "https://raw.githubusercontent.com/Mojang/bedrock-samples/main/resource_pack/textures/" + p,
+                        "https://cdn.jsdelivr.net/gh/Mojang/bedrock-samples@main/resource_pack/textures/" + p
+                    };
+                    for (String u : urls) {
+                        try {
+                            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+                            c.setConnectTimeout(10000);
+                            c.setReadTimeout(15000);
+                            c.setInstanceFollowRedirects(true);
+                            if (c.getResponseCode() != 200) throw new java.io.IOException("HTTP " + c.getResponseCode());
+                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                            try (InputStream in = c.getInputStream()) {
+                                byte[] buf = new byte[8192];
+                                int n;
+                                while ((n = in.read(buf)) > 0) {
+                                    bos.write(buf, 0, n);
+                                    if (bos.size() > 256 * 1024) throw new java.io.IOException("too big");
+                                }
+                            } finally {
+                                c.disconnect();
+                            }
+                            png = bos.toByteArray();
+                            break;
+                        } catch (Exception e) {
+                            last = e;
+                        }
+                    }
+                    if (png == null) throw last != null ? last : new java.io.IOException("no data");
+                    result.put("png", android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP));
+                } catch (Exception e) {
+                    try { result.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) { }
+                }
+                if (id != null) {
+                    final String json = result.toString();
+                    a.runOnUiThread(new Runnable() {
+                        public void run() {
+                            a.respond(id, json);
+                        }
+                    });
+                }
+            }
+        }, "horizon-texture").start();
+    }
+
+    /** The game folder's button set (`touch_skin/`), read by the game when it starts. */
+    static final String TOUCH_SKIN = "touch_skin";
+
+    /**
+     * Applies a button set: `images` maps a control's texture name (`jump`, `up`, ...) to a PNG
+     * as base64. The folder is emptied first, so the standard set is an empty map.
+     */
+    private void saveTouchSkin(JSONObject images) {
+        File dir = new File(home(), TOUCH_SKIN);
+        try {
+            File[] old = dir.listFiles();
+            if (old != null) for (File f : old) f.delete();
+            if (images == null || images.length() == 0) return;
+            if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException(dir.getPath());
+            java.util.Iterator<String> names = images.keys();
+            int written = 0;
+            while (names.hasNext() && written < 64) {
+                String name = names.next();
+                if (!name.matches("[A-Za-z0-9_-]{1,32}")) continue;
+                String text = images.optString(name, "");
+                int comma = text.indexOf(',');
+                if (text.startsWith("data:") && comma > 0) text = text.substring(comma + 1);
+                byte[] png = android.util.Base64.decode(text, android.util.Base64.DEFAULT);
+                // A PNG, at most 256 KB: the game checks the size again.
+                if (png.length < 8 || png.length > 256 * 1024 || png[1] != 'P' || png[2] != 'N' || png[3] != 'G') continue;
+                writeFile(new File(dir, name + ".png"), png);
+                written++;
+            }
+        } catch (Exception e) {
+            toast(Ui.t("Не удалось применить текстуры кнопок: ", "Could not apply the button textures: ") + e.getMessage());
         }
     }
 
@@ -1467,8 +1854,10 @@ public final class HorizonBridge {
     }
 
     /** Sets `key:value` in a key file, keeping its other lines and adding it when missing. */
-    private static boolean isTimewarp(String value) {
-        return "timewarp".equals(value) || "fsr3.1".equals(value) || "on".equals(value);
+    /** The game's frame generation name: off, timewarp (old fsr3.1 and on files too) or interpolation. */
+    private static String frameGeneration(String value) {
+        if ("interpolation".equals(value)) return "interpolation";
+        return "timewarp".equals(value) || "fsr3.1".equals(value) || "on".equals(value) ? "timewarp" : "off";
     }
 
     private static void setKey(File file, String key, String value) throws Exception {

@@ -34,12 +34,38 @@ public class LauncherActivity extends Activity {
     private HorizonBridge bridge;
     private long lastStatus = -1;
     private boolean waitingAllFiles;
+    /** The all-files screen was opened once to put the user folders in /sdcard/Horizon. */
+    private boolean waitingPublicDirs;
+    private static final String PUBLIC_ASKED = "public-dirs-asked";
+
+    /**
+     * First start without all-files access: opens the system screen once, so saves, resourcepacks,
+     * shaderpacks, mods and logs can live in /sdcard/Horizon next to Download. Declining keeps
+     * them in the app folder; the settings' game folder choice can ask again.
+     */
+    private void askPublicDirsOnce() {
+        java.io.File asked = new java.io.File(getFilesDir(), PUBLIC_ASKED);
+        if (asked.isFile() || Storage.granted(this) || Storage.keepPrivate(this) || Storage.inShared(this)) return;
+        try {
+            asked.createNewFile();
+        } catch (Exception ignored) {
+        }
+        Intent i = Storage.permissionIntent(this);
+        waitingPublicDirs = true;
+        try {
+            if (i != null) startActivityForResult(i, ALL_FILES);
+            else requestPermissions(new String[] {android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, ALL_FILES);
+        } catch (Exception e) {
+            waitingPublicDirs = false;
+        }
+    }
     /** The picker's MIME types for the kind the page asked for. */
     private String[] pickTypes;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Ui.immersive(this);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
         FrameLayout root = new FrameLayout(this);
@@ -102,6 +128,7 @@ public class LauncherActivity extends Activity {
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
         applyCutout();
+        Storage.prepareUserDirs(this);
     }
 
     /** Links (the changelog's GitHub link) open in the browser; the page itself stays. */
@@ -143,6 +170,7 @@ public class LauncherActivity extends Activity {
         i.addCategory(Intent.CATEGORY_OPENABLE);
         switch (kind) {
             case "skin":
+            case "buttonImage":
                 i.setType("image/png");
                 break;
             case "layout":
@@ -210,6 +238,10 @@ public class LauncherActivity extends Activity {
             public void run() {
                 String error = null;
                 try {
+                    Storage.setKeepPrivate(LauncherActivity.this, !shared);
+                    // Back to the app folder: linked folders are brought back first, so the move
+                    // below never copies a folder into itself through its link.
+                    if (!shared) Storage.prepareUserDirs(LauncherActivity.this);
                     if (shared) {
                         java.io.File to = Storage.sharedDir();
                         if (!Storage.usable(to)) throw new java.io.IOException("can't create " + to);
@@ -225,6 +257,7 @@ public class LauncherActivity extends Activity {
                 } catch (Exception e) {
                     error = e.getMessage();
                 }
+                Storage.prepareUserDirs(LauncherActivity.this);
                 final String err = error;
                 runOnUiThread(new Runnable() {
                     public void run() {
@@ -323,12 +356,19 @@ public class LauncherActivity extends Activity {
     protected void onResume() {
         super.onResume();
         CrashActivity.showIfPending(this);
-        if (waitingAllFiles) {
+        if (waitingPublicDirs) {
+            waitingPublicDirs = false;
+            Storage.prepareUserDirs(this);
+            bridge.pushState();
+        } else if (waitingAllFiles) {
             waitingAllFiles = false;
             if (Storage.granted(this)) moveGameFolder(true);
-            else android.widget.Toast.makeText(this, Ui.t("Доступа нет — файлы остаются в Android/data.",
+            else android.widget.Toast.makeText(this, Ui.t("Доступа нет, файлы остаются в Android/data.",
                     "No access: the files stay in Android/data."), android.widget.Toast.LENGTH_LONG).show();
+        } else {
+            Storage.prepareUserDirs(this);
         }
+        askPublicDirsOnce();
         bridge.pushState();
         startProgress();
     }
@@ -342,6 +382,11 @@ public class LauncherActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         if (request == ALL_FILES) {
+            if (waitingPublicDirs) {
+                waitingPublicDirs = false;
+                Storage.prepareUserDirs(this);
+                return;
+            }
             waitingAllFiles = false;
             if (Storage.granted(this)) moveGameFolder(true);
         }
@@ -373,6 +418,12 @@ public class LauncherActivity extends Activity {
             return;
         }
         if (request == ALL_FILES) {
+            if (waitingPublicDirs) {
+                waitingPublicDirs = false;
+                Storage.prepareUserDirs(this);
+                bridge.pushState();
+                return;
+            }
             waitingAllFiles = false;
             if (Storage.granted(this)) moveGameFolder(true);
             return;
@@ -412,7 +463,6 @@ public class LauncherActivity extends Activity {
         }
         // 先让页面自己处理（关选择器 / 子页回主页）；HorizonUI.back() 返回 false 表示
         // 已经在主页、退无可退，这时才结束本 Activity 回到 Verse 首页。
-        // 旧实现无条件 return，返回键在主页完全没有反应——用户只能杀进程。
         web.evaluateJavascript(
                 "(function(){try{return (window.HorizonUI&&window.HorizonUI.back&&window.HorizonUI.back())?'1':'0';}catch(e){return '0';}})()",
                 new ValueCallback<String>() {
@@ -441,5 +491,11 @@ public class LauncherActivity extends Activity {
             web = null;
         }
         super.onDestroy();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) Ui.immersive(this);
     }
 }

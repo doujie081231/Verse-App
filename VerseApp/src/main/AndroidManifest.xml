@@ -356,7 +356,13 @@
                 <data android:host="*" />
                 <data android:mimeType="*/*" />
                 <data android:pathPattern=".*\.hnmod" />
+                <data android:pathPattern=".*\..*\.hnmod" />
                 <data android:pathPattern=".*\.hmod" />
+                <data android:pathPattern=".*\..*\.hmod" />
+                <data android:pathPattern=".*\.hshader" />
+                <data android:pathPattern=".*\..*\.hshader" />
+                <data android:pathPattern=".*\.zip" />
+                <data android:pathPattern=".*\..*\.zip" />
             </intent-filter>
         </activity>
         <service

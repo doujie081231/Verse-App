@@ -35,12 +35,22 @@ object HorizonInstall {
         else -> null
     }
 
-    /** 目标目录（不存在时由下载仓库负责创建） */
+    /**
+     * 目标目录（不存在时由下载仓库负责创建）。
+     *
+     * 走壳层 `Storage.userFile`：0.4.9.7 起授予「所有文件访问」后，saves / mods /
+     * resourcepacks / shaderpacks / horizon-mods 等用户目录会实际落在
+     * `/sdcard/Horizon/<name>`，直接拼 home 会写到引擎不读的应用目录。
+     */
     fun folder(context: Context, projectType: String): File? =
-        folderNameFor(projectType)?.let { File(HorizonPrep.home(context), it) }
+        folderNameFor(projectType)?.let { userDir(context, it) }
 
     /** 内容模组目录 `horizon-mods` */
-    fun modsFolder(context: Context): File = File(HorizonPrep.home(context), "horizon-mods")
+    fun modsFolder(context: Context): File = userDir(context, "horizon-mods")
+
+    private fun userDir(context: Context, name: String): File =
+        runCatching { dev.horizonlab.horizon.Storage.userFile(context, name) }
+            .getOrElse { File(HorizonPrep.home(context), name) }
 
     /**
      * 把用户选中的 `.hmod` 复制进 `horizon-mods`。

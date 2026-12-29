@@ -32,6 +32,35 @@ import java.util.Random;
  * (a dirt-like pixel pattern) stands in.
  */
 final class Ui {
+
+    /**
+     * Full screen for the launcher's windows: the status and navigation bars stay hidden, a swipe
+     * from the edge shows them for a moment. Call again when the window regains focus.
+     */
+    @SuppressWarnings("deprecation")
+    static void immersive(android.app.Activity a) {
+        android.view.Window w = a.getWindow();
+        HorizonActivity.applyCutout(a);
+        // Called from onCreate before setContentView: the decor does not exist yet and
+        // PhoneWindow.getInsetsController() dereferences it (NullPointerException on Android 16,
+        // the launcher closed at start). getDecorView() installs it.
+        w.getDecorView();
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(android.view.WindowInsets.Type.systemBars());
+            }
+        } else {
+            w.getDecorView().setSystemUiVisibility(
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        }
+    }
     static final int BG = Color.rgb(18, 18, 22);
     static final int CARD = Color.argb(200, 16, 16, 20);
     static final int EDGE = Color.rgb(0, 0, 0);
@@ -279,6 +308,25 @@ final class Ui {
         ZH.put("— servers, tap to turn on", "— 服务器，点击开启");
         ZH.put("Move the worlds, mods, logs and settings back to Android/data? The Horizon folder will be empty.", "要把世界、模组、日志和设置移回 Android/data 吗？Horizon 目录会变空。");
         ZH.put("The Horizon folder in the root of the storage can hold worlds, mods, packs, logs and settings, next to Download and Android. The game files (resources and textures) stay in Android/data and won't show up in the gallery.\n\nAndroid will ask for \"All files access\" for that. Without it everything stays in Android/data/dev.horizonlab.horizon/files, as before. What's already downloaded moves over, nothing is lost.", "存储根目录的 Horizon 文件夹可以放世界、模组、资源包、日志和设置，与 Download、Android 并列。游戏文件（资源与纹理）仍留在 Android/data，不会出现在相册里。\n\n为此 Android 会申请「所有文件访问」权限。不授予的话，一切仍留在 Android/data/dev.horizonlab.horizon/files，和以前一样。已下载的内容会一起迁移，不会丢失。");
+            ZH.put("horizon-derived.zip is for another game version. Delete it from the game folder (or import the right one) and tap Retry.", "horizon-derived.zip 是为其他游戏版本生成的。请从游戏目录删除（或导入正确的版本），然后点「重试」。");
+        ZH.put("The Horizon folder in the root of the storage can hold worlds, mods, packs, logs and settings, next to Download and Android. The game files (resources and textures) stay in Android/data and won't show up in the gallery.\n\nAndroid will ask for \"All files access\" for that. Without it everything stays in Android/data/dev.horizonlab.horizon/files, as before. What's already downloaded moves over, nothing is lost.", "存储根目录的 Horizon 文件夹可以放世界、模组、资源包、日志和设置，与 Download、Android 并列。游戏文件（资源与纹理）仍留在 Android/data，不会出现在相册里。\n\n为此 Android 会申请「所有文件访问」权限。不授予的话，一切仍留在 Android/data/dev.horizonlab.horizon/files，和以前一样。已下载的内容会一起迁移，不会丢失。");
+        ZH.put("The mod's files are still downloading…", "模组所需文件仍在下载中…");
+        ZH.put("The button style changed: the game restarts.", "按钮样式已变更，游戏将重新启动。");
+        ZH.put("The game is still closing…", "游戏仍在关闭中…");
+        ZH.put("A PNG is needed.", "需要一个 PNG 文件。");
+        ZH.put("Could not apply the button textures: ", "无法应用按钮贴图：");
+        ZH.put("The file will be copied into shaderpacks/.", "文件将复制到 shaderpacks/。");
+        ZH.put("Install into Horizon?", "安装到 Horizon？");
+        ZH.put("Horizon will detect the file type (mod, shader pack, or resource pack). Mods get full access to the game and your Microsoft sign-in - only install files you trust.", "Horizon 会自动识别文件类型（模组、光影包或资源包）。模组拥有对游戏和微软登录凭据的完全访问权限——请只安装可信的文件。");
+        ZH.put("File is empty: ", "文件为空：");
+        ZH.put("This is an HTML error page, not a mod or shader file. Download the file itself again: ", "这是 HTML 错误页面，不是模组或光影文件。请重新下载文件本体：");
+        ZH.put("Corrupted shader pack archive: ", "光影包压缩包已损坏：");
+        ZH.put("Unsupported file (expected .hnmod, .hmod, .hshader, or a shader/resource pack .zip): ", "不支持的文件（需要 .hnmod、.hmod、.hshader，或含光影/资源包的 .zip）：");
+        ZH.put("Could not install the file: ", "无法安装该文件：");
+        ZH.put("Shader pack installed: ", "光影包已安装：");
+        ZH.put(". Select it in Options > Horizon Settings > Shader Packs.", "。请在 选项 > Horizon 设置 > 光影包 中选中它。");
+        ZH.put("Resource pack installed: ", "资源包已安装：");
+        ZH.put(". Select it in Options > Resource Packs.", "。请在 选项 > 资源包 中选中它。");
     }
 
     /** 系统语言为中文时优先用中文表 */

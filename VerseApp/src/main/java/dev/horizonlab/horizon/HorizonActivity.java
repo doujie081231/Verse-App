@@ -44,11 +44,14 @@ public class HorizonActivity extends NativeActivity {
 
     private TextSink sink;
     private volatile boolean quitting;
+    /** Held while the game is on screen: many phones drop Wi-Fi broadcasts and multicast without it,
+     * and Bedrock's LAN discovery (UDP 7551) and LAN world listings come that way. */
+    private android.net.wifi.WifiManager.MulticastLock lanLock;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        // The game is its own process (":horizon"): the launcher survives a crash and shows it.
+        // The game is its own process (":game"): the launcher survives a crash and shows it.
         CrashInfo.install(getApplicationContext());
         CrashInfo.begin(getApplicationContext());
         applyCutout(this);
@@ -60,67 +63,14 @@ public class HorizonActivity extends NativeActivity {
         hideSystemBars();
         applyGameWindow();
         watchKeyboard();
-    }
-
-    /**
-     * 让系统和厂商游戏空间把这一帧当成「正在跑的游戏」。
-     *
-     * 清单里的 isGame / appCategory 只解决「归类」，vivo（OriginOS 游戏魔盒）、
-     * OPPO、荣耀这些 ROM 还会看运行期特征：常亮、满频、最高刷新率，以及 Android 12+
-     * 的 GameManager 会话上报。这四项在这里一并声明，缺一项都可能只拿到普通应用调度。
-     */
-    private void applyGameWindow() {
+        // The game reads the button style once, at start: the launcher compares this record with
+        // the style on disk when Play is pressed and restarts a game that has an older one.
         try {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            getWindow().setSustainedPerformanceMode(true);
-        } catch (Throwable ignored) {
-            // 老 ROM 没有这个窗口标志，忽略
-        }
-        applyMaxRefreshRate();
-        reportGameSession(true);
-    }
-
-    /** 把窗口切到这块屏支持的最高刷新率，不要停在系统默认的 60Hz。 */
-    private void applyMaxRefreshRate() {
-        try {
-            android.hardware.display.DisplayManager dm =
-                    (android.hardware.display.DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
-            android.view.Display d = dm == null ? null : dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
-            if (d == null) return;
-            android.view.Display.Mode best = null;
-            for (android.view.Display.Mode m : d.getSupportedModes()) {
-                if (best == null
-                        || m.getRefreshRate() > best.getRefreshRate()
-                        || (m.getRefreshRate() == best.getRefreshRate()
-                            && m.getPhysicalWidth() * m.getPhysicalHeight()
-                               > best.getPhysicalWidth() * best.getPhysicalHeight())) {
-                    best = m;
-                }
-            }
-            if (best == null) return;
-            WindowManager.LayoutParams lp = getWindow().getAttributes();
-            if (lp.preferredDisplayModeId != best.getModeId()) {
-                lp.preferredDisplayModeId = best.getModeId();
-                getWindow().setAttributes(lp);
-            }
-        } catch (Throwable ignored) {
-            // 部分 ROM 的 DisplayManager 会抛，保持系统默认
-        }
-    }
-
-    /** 上报/结束系统游戏会话（Android 12+）。不支持 GameManager 的 ROM 直接跳过。 */
-    private void reportGameSession(boolean active) {
-        if (android.os.Build.VERSION.SDK_INT < 31) return;
-        try {
-            android.app.GameManager gm =
-                    (android.app.GameManager) getSystemService(Context.GAME_SERVICE);
-            if (gm == null || gm.getGameMode() == android.app.GameManager.GAME_MODE_UNSUPPORTED) return;
-            android.app.GameState state = active
-                    ? new android.app.GameState(false, android.app.GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE)
-                    : new android.app.GameState(false, android.app.GameState.MODE_NONE);
-            gm.setGameState(state);
-        } catch (Throwable ignored) {
-            // 厂商裁剪掉的实现
+            String home = SetupActivity.home(this);
+            java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(home, HorizonBridge.SKIN_LOADED));
+            out.write(HorizonBridge.skinHash(new java.io.File(home)).getBytes("UTF-8"));
+            out.close();
+        } catch (Exception ignored) {
         }
     }
 
@@ -236,12 +186,91 @@ public class HorizonActivity extends NativeActivity {
         hideSystemBars();
         // 从后台回来时窗口属性可能被系统重置，重新申明一次游戏窗口特征。
         applyGameWindow();
+        holdLanLock(true);
     }
 
     @Override
     protected void onPause() {
-        super.onPause();
         reportGameSession(false);
+        holdLanLock(false);
+        super.onPause();
+    }
+
+    /**
+     * 让系统和厂商游戏空间把这一帧当成「正在跑的游戏」。
+     *
+     * 清单里的 isGame / appCategory 只解决「归类」，vivo（OriginOS 游戏魔盒）、
+     * OPPO、荣耀这些 ROM 还会看运行期特征：常亮、满频、最高刷新率，以及 Android 12+
+     * 的 GameManager 会话上报。这四项在这里一并声明，缺一项都可能只拿到普通应用调度。
+     */
+    private void applyGameWindow() {
+        try {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            getWindow().setSustainedPerformanceMode(true);
+        } catch (Throwable ignored) {
+            // 老 ROM 没有这个窗口标志，忽略
+        }
+        applyMaxRefreshRate();
+        reportGameSession(true);
+    }
+
+    /** 把窗口切到这块屏支持的最高刷新率，不要停在系统默认的 60Hz。 */
+    private void applyMaxRefreshRate() {
+        try {
+            android.hardware.display.DisplayManager dm =
+                    (android.hardware.display.DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+            android.view.Display d = dm == null ? null : dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+            if (d == null) return;
+            android.view.Display.Mode best = null;
+            for (android.view.Display.Mode m : d.getSupportedModes()) {
+                if (best == null
+                        || m.getRefreshRate() > best.getRefreshRate()
+                        || (m.getRefreshRate() == best.getRefreshRate()
+                            && m.getPhysicalWidth() * m.getPhysicalHeight()
+                               > best.getPhysicalWidth() * best.getPhysicalHeight())) {
+                    best = m;
+                }
+            }
+            if (best == null) return;
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (lp.preferredDisplayModeId != best.getModeId()) {
+                lp.preferredDisplayModeId = best.getModeId();
+                getWindow().setAttributes(lp);
+            }
+        } catch (Throwable ignored) {
+            // 部分 ROM 的 DisplayManager 会抛，保持系统默认
+        }
+    }
+
+    /** 上报/结束系统游戏会话（Android 12+）。不支持 GameManager 的 ROM 直接跳过。 */
+    private void reportGameSession(boolean active) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return;
+        try {
+            android.app.GameManager gm =
+                    (android.app.GameManager) getSystemService(Context.GAME_SERVICE);
+            if (gm == null || gm.getGameMode() == android.app.GameManager.GAME_MODE_UNSUPPORTED) return;
+            android.app.GameState state = active
+                    ? new android.app.GameState(false, android.app.GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE)
+                    : new android.app.GameState(false, android.app.GameState.MODE_NONE);
+            gm.setGameState(state);
+        } catch (Throwable ignored) {
+            // 厂商裁剪掉的实现
+        }
+    }
+
+    private void holdLanLock(boolean hold) {
+        try {
+            if (lanLock == null) {
+                android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager)
+                        getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wifi == null) return;
+                lanLock = wifi.createMulticastLock("horizon-lan");
+                lanLock.setReferenceCounted(false);
+            }
+            if (hold) lanLock.acquire(); else lanLock.release();
+        } catch (RuntimeException e) {
+            // No Wi-Fi service or permission: LAN worlds are then added by address.
+        }
     }
 
     /** 0 short edges, 1 never (letterbox past the camera), 2 always. */
@@ -281,6 +310,17 @@ public class HorizonActivity extends NativeActivity {
         }
     }
 
+    /**
+     * Called from the game thread: the launcher's layout editor over the game, no need to leave
+     * it; the editor's Done brings the game back, which takes the saved layout at once.
+     */
+    public void openLayoutEditor() {
+        android.content.Intent i = new android.content.Intent(this, LauncherActivity.class);
+        i.putExtra("page", "studio");
+        i.addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        startActivity(i);
+    }
+
     /** Called from the game thread: the launcher's profile page (name, skin, account). */
     public void openProfile() {
         android.content.Intent i = new android.content.Intent(this, LauncherActivity.class);
@@ -300,21 +340,49 @@ public class HorizonActivity extends NativeActivity {
         quitting = true;
         // A crash report (crash-last.txt) stays for the launcher; a clean exit leaves nothing.
         CrashInfo.clean(getApplicationContext());
-        // Only this activity ends: the launcher is underneath in the task and comes back.
+        // Only this activity ends; the launcher, in its own task, comes back.
         runOnUiThread(new Runnable() {
             public void run() {
-                finish();
+                android.content.Intent launcher = new android.content.Intent(HorizonActivity.this, LauncherActivity.class);
+                launcher.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startActivity(launcher);
+                } catch (Exception ignored) {
+                }
+                finishAndRemoveTask();
             }
         });
-        new Thread(new Runnable() {
+        endProcess(300);
+    }
+
+    /**
+     * Ends this process after {@code delayMs}. System.exit runs the exit handlers, and with the
+     * native threads still about it can hang on a lock for good (seen after swiping the game away
+     * in Recents): the process then stayed, and the launcher waited on "still closing". If it has
+     * not ended 2 s later, it is killed.
+     */
+    private static void endProcess(final long delayMs) {
+        final Thread exit = new Thread(new Runnable() {
             public void run() {
                 try {
-                    Thread.sleep(300);
+                    Thread.sleep(delayMs);
                 } catch (InterruptedException ignored) {
                 }
                 System.exit(0);
             }
-        }, "horizon-quit").start();
+        }, "horizon-quit");
+        exit.start();
+        Thread kill = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    Thread.sleep(delayMs + 2000);
+                } catch (InterruptedException ignored) {
+                }
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+        }, "horizon-quit-watchdog");
+        kill.setDaemon(true);
+        kill.start();
     }
 
     @Override
@@ -328,7 +396,7 @@ public class HorizonActivity extends NativeActivity {
             new java.io.File(getFilesDir(), "launch.pending").delete();
             new java.io.File(getFilesDir(), "vulkan-driver.pending").delete();
             CrashInfo.clean(getApplicationContext());
-            System.exit(0);
+            endProcess(0);
         }
     }
 

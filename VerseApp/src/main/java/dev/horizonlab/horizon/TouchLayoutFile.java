@@ -45,14 +45,11 @@ final class TouchLayoutFile {
         CONTROLS.put("aim", "aim_toggle");
         CONTROLS.put("more", "more");
 
-        KEYS.put("back", "key.keyboard.escape");
         KEYS.put("menu", "key.keyboard.escape");
         KEYS.put("playerlist", "key.playerlist");
-        KEYS.put("hotbar", "key.keyboard.e");
-        KEYS.put("slotPrev", "key.keyboard.page.up");
-        KEYS.put("slotNext", "key.keyboard.page.down");
-        KEYS.put("place", "key.mouse.right");
-        KEYS.put("mine", "key.mouse.left");
+        // slotPrev / slotNext are left out on purpose: PageUp / PageDown are bound to nothing
+        // in the game, so those hotbar arrows did nothing (an old layout still naming them
+        // writes no button).
     }
 
     /** The controls the layout gives, every one of them, off unless the layout shows it. */
@@ -67,6 +64,11 @@ final class TouchLayoutFile {
         JSONObject controls = new JSONObject();
         for (String id : ALL_CONTROLS) controls.put(id, hidden());
         JSONArray items = layout.optJSONArray("items");
+        // A D-pad of separate arrows is one control in the game: its centre is the arrows'
+        // middle, not wherever the last arrow sits (that moved the whole pad onto it).
+        double padX = 0, padY = 0;
+        int arrows = 0;
+        JSONObject padItem = null;
         if (items != null) {
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
@@ -74,18 +76,27 @@ final class TouchLayoutFile {
                 String action = item.optString("action", "");
                 if (action.equals("move")) {
                     String id = dpad ? "dpad" : "stick";
-                    controls.put(id, spec(item, id.equals("stick") ? 1.6f : 1.0f));
+                    controls.put(id, id.equals("dpad") ? dpadSpec(item) : spec(item, 1.6f));
                     continue;
                 }
                 if (action.equals("up") || action.equals("down") || action.equals("left")
                         || action.equals("right") || action.equals("blank")) {
                     // The D-pad is drawn as one control: its arrows and centre are not buttons.
-                    controls.put("dpad", spec(item, 1.0f));
+                    padX += item.optDouble("x", 50.0);
+                    padY += item.optDouble("y", 50.0);
+                    arrows++;
+                    if (padItem == null) padItem = item;
                     continue;
                 }
                 String id = CONTROLS.get(action);
                 if (id != null) controls.put(id, spec(item, 1.0f));
             }
+        }
+        if (padItem != null) {
+            JSONObject middle = new JSONObject(padItem.toString());
+            middle.put("x", padX / arrows);
+            middle.put("y", padY / arrows);
+            controls.put("dpad", dpadSpec(middle));
         }
         JSONObject out = new JSONObject();
         out.put("opacity", Math.max(0.1, Math.min(1.0, layout.optDouble("global", 100.0) / 100.0)));
@@ -95,6 +106,9 @@ final class TouchLayoutFile {
         out.put("aim", "crosshair");
         out.put("look_right", layout.optBoolean("lookRight", false));
         out.put("stick_sprint", layout.optBoolean("stickSprint", false));
+        String mode = layout.optString("stickMode", "fixed");
+        out.put("stick_mode", mode.equals("floating") || mode.equals("follow") ? mode : "fixed");
+        out.put("stick_zone", clamp(layout.optDouble("zone", 300.0), 100.0, 600.0) / 100.0);
         return out.toString();
     }
 
@@ -128,12 +142,20 @@ final class TouchLayoutFile {
      * radius in GUI pixels of its 560 x 270 GUI, so the launcher's 45–200 % icon (times its
      * scale) becomes roughly the same share of the screen.
      */
+    /** The D-pad: the launcher's size is the radius of the whole pad; the game's is one cell's
+     *  half (the pad is 3 cells of 2 * half + 2 across, both sides of the middle), as in dpad_half. */
+    private static JSONObject dpadSpec(JSONObject item) throws JSONException {
+        JSONObject s = spec(item, 1.6f);
+        s.put("size", Math.max(3.0, (s.getDouble("size") - 2.0) / 3.0));
+        return s;
+    }
+
     private static JSONObject spec(JSONObject item, float base) throws JSONException {
         JSONObject s = new JSONObject();
         s.put("x", clamp(item.optDouble("x", 50.0), 0.0, 100.0) / 100.0);
         s.put("y", clamp(item.optDouble("y", 50.0), 0.0, 100.0) / 100.0);
         double size = item.optDouble("size", 100.0) * item.optDouble("scale", 1.0) / 100.0;
-        s.put("size", clamp(13.0 * size * base, 6.0, 44.0));
+        s.put("size", clamp(13.0 * size * base, 6.0, base > 1.0f ? 120.0 : 44.0));
         s.put("opacity", clamp(item.optDouble("alpha", 85.0) / 100.0, 0.15, 1.0));
         s.put("visible", !item.optBoolean("hidden", false));
         s.put("in_more", item.optBoolean("inMore", false));
@@ -160,7 +182,7 @@ final class TouchLayoutFile {
         b.put("x", clamp(item.optDouble("x", 50.0), 0.0, 100.0) / 100.0);
         b.put("y", clamp(item.optDouble("y", 50.0), 0.0, 100.0) / 100.0);
         double size = item.optDouble("size", 100.0) * item.optDouble("scale", 1.0) / 100.0;
-        b.put("size", clamp(11.0 * size, 5.0, 40.0));
+        b.put("size", clamp(13.0 * size, 6.0, 44.0));
         b.put("label", label.isEmpty() ? "?" : label.substring(0, Math.min(8, label.length())));
         b.put("bind", bind);
         b.put("sprite", spriteFor(action, ""));
