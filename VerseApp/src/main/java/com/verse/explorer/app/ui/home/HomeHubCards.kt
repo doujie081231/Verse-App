@@ -21,9 +21,14 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -224,6 +229,15 @@ fun CardState.LaunchCardContent() {
     val hub = LocalHomeHub.current
     val enabled = hub.currentVersionId != null && !hub.launching
     val textColor = if (enabled) VerseColors.PcAccentText else VerseColors.PcAccentText.copy(alpha = 0.45f)
+    // 个性化「启动按钮连点充能」开启后：3 秒内连点 5 次才触发启动
+    val chargeEnabled = HomeWidgets.isEnabled(HomeWidget.LAUNCH_CHARGE)
+    var charge by remember { mutableIntStateOf(0) }
+    LaunchedEffect(charge) {
+        if (charge > 0) {
+            delay(3000)
+            charge = 0
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -239,7 +253,20 @@ fun CardState.LaunchCardContent() {
                         listOf(VerseColors.PcLaunchGradientStart, VerseColors.PcLaunchGradientEnd)
                     )
                 )
-                .homeCardTap(onTap = { if (enabled) hub.onLaunch() })
+                .homeCardTap(onTap = {
+                    if (!enabled) return@homeCardTap
+                    if (!chargeEnabled) {
+                        hub.onLaunch()
+                    } else {
+                        val next = charge + 1
+                        if (next >= 5) {
+                            charge = 0
+                            hub.onLaunch()
+                        } else {
+                            charge = next
+                        }
+                    }
+                })
                 .padding(horizontal = 22.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -251,7 +278,11 @@ fun CardState.LaunchCardContent() {
                 modifier = Modifier.size(13.dp)
             )
             Text(
-                text = if (hub.launching) "启动中..." else "启动游戏",
+                text = when {
+                    hub.launching -> "启动中..."
+                    chargeEnabled -> "连点充能 $charge/5"
+                    else -> "启动游戏"
+                },
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = textColor

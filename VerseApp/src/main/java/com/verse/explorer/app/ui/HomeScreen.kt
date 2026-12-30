@@ -47,6 +47,7 @@ import com.verse.explorer.app.ui.home.HomeHubState
 import com.verse.explorer.app.ui.home.HomeVersionActions
 import com.verse.explorer.app.ui.home.HomeWidgets
 import com.verse.explorer.app.ui.home.LocalHomeHub
+import com.verse.explorer.app.ui.home.LocalHomeVersions
 import com.verse.explorer.app.ui.home.LocalHomeVersionActions
 import com.verse.explorer.app.ui.home.VerseHomeGrid
 import com.verse.explorer.app.ui.home.VersionCardManager
@@ -200,6 +201,13 @@ fun HomeScreen(
         if (launchState.isLaunching) launchOverlayDismissed = false
     }
 
+    val homeVersionList = remember(localVersions) {
+        localVersions.map { v ->
+            val name = if (HorizonLauncher.isHorizonVersion(v.id)) "Rust 版 26.3" else v.id
+            v.id to name
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // 个性化「主页氛围粒子」：只铺在主页卡片下方的空隙里，不拦截手势
         if (HomeWidgets.particlesEnabled) {
@@ -223,6 +231,7 @@ fun HomeScreen(
         )
         CompositionLocalProvider(
             LocalHomeVersionActions provides homeActions,
+            LocalHomeVersions provides homeVersionList,
             LocalHomeHub provides hubState
         ) {
             HomePageContent(gridState = gridState)

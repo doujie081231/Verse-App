@@ -52,6 +52,7 @@ import com.verse.explorer.app.data.MousePointerSetting
 import com.verse.explorer.app.data.UpdateChecker
 import com.verse.explorer.app.util.MemoryLimits
 import com.verse.explorer.app.data.VersePersonalization
+import com.verse.explorer.app.ui.home.HomeWidget
 import com.verse.explorer.app.ui.home.HomeWidgets
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.RoseLoader
@@ -1137,26 +1138,29 @@ fun SettingsScreen(navController: NavHostController) {
                     item {
                         PcCard(title = "主页组件") {
                             Text(
-                                "可选的主页互动组件，开启后会以卡片形式出现在主页，可像其他卡片一样拖动和缩放",
+                                "可选的主页互动玩法组件，全部默认关闭；开启后出现在主页（多数为卡片，可拖动缩放），先都试一遍再取舍",
                                 fontSize = 11.sp,
                                 color = VerseColors.PcTextMuted
                             )
-                            Spacer(Modifier.height(6.dp))
-                            PcSwitchRow(
-                                "时钟卡片",
-                                "实时时钟、日期与秒进度，适合放在主页角落",
-                                HomeWidgets.clockEnabled
-                            ) { on -> HomeWidgets.setClockEnabled(context, on) }
-                            PcSwitchRow(
-                                "签到日历卡片",
-                                "月历与每日签到，已签日期与连续天数保存在本机",
-                                HomeWidgets.checkinEnabled
-                            ) { on -> HomeWidgets.setCheckinEnabled(context, on) }
-                            PcSwitchRow(
-                                "氛围粒子",
-                                "主页背景缓慢上浮的轻微光点，纯 Canvas 绘制",
-                                HomeWidgets.particlesEnabled
-                            ) { on -> HomeWidgets.setParticlesEnabled(context, on) }
+                            Spacer(Modifier.height(4.dp))
+                            HomeWidget.groups.forEach { group ->
+                                Text(
+                                    text = group,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = VerseColors.PcAccent,
+                                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                                )
+                                HomeWidget.inGroup(group).forEach { widget ->
+                                    PcSwitchRow(
+                                        widget.title,
+                                        widget.desc,
+                                        HomeWidgets.isEnabled(widget)
+                                    ) { on ->
+                                        HomeWidgets.setEnabled(context, widget, on)
+                                    }
+                                }
+                            }
                         }
                     }
 

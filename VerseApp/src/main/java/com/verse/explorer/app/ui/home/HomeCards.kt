@@ -34,11 +34,24 @@ object HomeCards {
     /** 启动卡片的类型 id */
     const val LAUNCH_CARD_TYPE_ID = "launch_card"
 
-    /** 时钟卡片（个性化可选组件） */
+    // 个性化可选组件卡片类型 id
     const val CLOCK_CARD_TYPE_ID = "widget_clock_card"
-
-    /** 签到日历卡片（个性化可选组件） */
     const val CHECKIN_CARD_TYPE_ID = "widget_checkin_card"
+    const val GROWTH_CARD_TYPE_ID = "widget_growth_card"
+    const val WHEEL_CARD_TYPE_ID = "widget_wheel_card"
+    const val PET_CARD_TYPE_ID = "widget_pet_card"
+    const val GAME_2048_CARD_TYPE_ID = "widget_2048_card"
+    const val MINESWEEPER_CARD_TYPE_ID = "widget_minesweeper_card"
+    const val MEMORY_MATCH_CARD_TYPE_ID = "widget_memory_card"
+    const val SLIDE_PUZZLE_CARD_TYPE_ID = "widget_slide_puzzle_card"
+    const val SNAKE_CARD_TYPE_ID = "widget_snake_card"
+    const val TETRIS_CARD_TYPE_ID = "widget_tetris_card"
+    const val PHYSICS_BALL_CARD_TYPE_ID = "widget_physics_card"
+    const val FORTUNE_CARD_TYPE_ID = "widget_fortune_card"
+    const val POMODORO_CARD_TYPE_ID = "widget_pomodoro_card"
+    const val RHYTHM_CARD_TYPE_ID = "widget_rhythm_card"
+    const val DICE_CARD_TYPE_ID = "widget_dice_card"
+    const val BUBBLE_WRAP_CARD_TYPE_ID = "widget_bubble_card"
 
     private val versionCardType = CardType(
         typeId = VERSION_CARD_TYPE_ID,
@@ -100,41 +113,114 @@ object HomeCards {
         }
     )
 
-    /** 时钟卡片：个性化里开启后加入网格，可拖动/缩放 */
-    private val clockCardType = CardType(
-        typeId = CLOCK_CARD_TYPE_ID,
-        defaultSpan = IntOffset(6, 4),
+    private fun widgetType(
+        typeId: String,
+        w: Int,
+        h: Int,
+        minW: Int,
+        minH: Int,
+        maxW: Int,
+        maxH: Int,
+        content: @Composable CardState.() -> Unit
+    ): CardType = CardType(
+        typeId = typeId,
+        defaultSpan = IntOffset(w, h),
         limits = CardLimits(
-            minWidth = 5,
-            minHeight = 3,
-            maxWidth = 12,
-            maxHeight = 8
+            minWidth = minW,
+            minHeight = minH,
+            maxWidth = maxW,
+            maxHeight = maxH
         ),
-        content = {
-            ClockCardContent()
-        }
+        content = { content() }
     )
 
+    /** 时钟卡片：个性化里开启后加入网格，可拖动/缩放 */
+    private val clockCardType = widgetType(
+        CLOCK_CARD_TYPE_ID, 6, 4, 5, 3, 12, 8
+    ) { ClockCardContent() }
+
     /** 签到日历卡片：最小尺寸保证月历与签到按钮放得下 */
-    private val checkinCardType = CardType(
-        typeId = CHECKIN_CARD_TYPE_ID,
-        defaultSpan = IntOffset(10, 7),
-        limits = CardLimits(
-            minWidth = 9,
-            minHeight = 6,
-            maxWidth = 12,
-            maxHeight = 10
-        ),
-        content = {
-            CheckinCardContent()
-        }
+    private val checkinCardType = widgetType(
+        CHECKIN_CARD_TYPE_ID, 10, 7, 9, 6, 12, 10
+    ) { CheckinCardContent() }
+
+    private val growthCardType = widgetType(
+        GROWTH_CARD_TYPE_ID, 6, 6, 5, 5, 10, 8
+    ) { GrowthCardContent() }
+
+    private val wheelCardType = widgetType(
+        WHEEL_CARD_TYPE_ID, 8, 7, 7, 6, 12, 9
+    ) { WheelCardContent() }
+
+    private val petCardType = widgetType(
+        PET_CARD_TYPE_ID, 5, 5, 4, 4, 10, 8
+    ) { PetCardContent() }
+
+    private val game2048CardType = widgetType(
+        GAME_2048_CARD_TYPE_ID, 5, 3, 4, 3, 8, 5
+    ) { Game2048CardContent() }
+
+    private val minesweeperCardType = widgetType(
+        MINESWEEPER_CARD_TYPE_ID, 5, 3, 4, 3, 8, 5
+    ) { MinesweeperCardContent() }
+
+    private val memoryMatchCardType = widgetType(
+        MEMORY_MATCH_CARD_TYPE_ID, 5, 3, 4, 3, 8, 5
+    ) { MemoryMatchCardContent() }
+
+    private val slidePuzzleCardType = widgetType(
+        SLIDE_PUZZLE_CARD_TYPE_ID, 5, 3, 4, 3, 8, 5
+    ) { SlidePuzzleCardContent() }
+
+    private val snakeCardType = widgetType(
+        SNAKE_CARD_TYPE_ID, 5, 3, 4, 3, 8, 5
+    ) { SnakeCardContent() }
+
+    private val tetrisCardType = widgetType(
+        TETRIS_CARD_TYPE_ID, 5, 3, 4, 3, 8, 5
+    ) { TetrisCardContent() }
+
+    private val physicsBallCardType = widgetType(
+        PHYSICS_BALL_CARD_TYPE_ID, 5, 3, 4, 3, 8, 5
+    ) { PhysicsBallCardContent() }
+
+    private val fortuneCardType = widgetType(
+        FORTUNE_CARD_TYPE_ID, 6, 5, 5, 4, 10, 7
+    ) { FortuneCardContent() }
+
+    private val pomodoroCardType = widgetType(
+        POMODORO_CARD_TYPE_ID, 6, 6, 5, 5, 10, 8
+    ) { PomodoroCardContent() }
+
+    private val rhythmCardType = widgetType(
+        RHYTHM_CARD_TYPE_ID, 6, 5, 5, 4, 10, 7
+    ) { RhythmCardContent() }
+
+    private val diceCardType = widgetType(
+        DICE_CARD_TYPE_ID, 6, 5, 5, 4, 10, 7
+    ) { DiceCardContent() }
+
+    private val bubbleWrapCardType = widgetType(
+        BUBBLE_WRAP_CARD_TYPE_ID, 6, 5, 5, 4, 10, 7
+    ) { BubbleWrapCardContent() }
+
+    /** 个性化可选组件卡片类型表（类型 id → CardType） */
+    private val widgetTypes: List<CardType> = listOf(
+        clockCardType, checkinCardType, growthCardType, wheelCardType, petCardType,
+        game2048CardType, minesweeperCardType, memoryMatchCardType, slidePuzzleCardType,
+        snakeCardType, tetrisCardType, physicsBallCardType,
+        fortuneCardType, pomodoroCardType, rhythmCardType, diceCardType, bubbleWrapCardType
     )
+
+    private val widgetTypeById: Map<String, CardType> = widgetTypes.associateBy { it.typeId }
 
     /** 全部用户卡片类型 */
     val userCardTypes: List<CardType> = listOf(
-        versionCardType, accountCardType, currentVersionCardType, launchCardType,
-        clockCardType, checkinCardType
-    )
+        versionCardType, accountCardType, currentVersionCardType, launchCardType
+    ) + widgetTypes
+
+    /** 按类型 id 取卡片类型（个性化组件同步用） */
+    fun cardType(typeId: String): CardType? = widgetTypeById[typeId]
 
     /** 版本卡片类型 */
     fun versionCardType(): CardType = versionCardType
@@ -147,12 +233,6 @@ object HomeCards {
 
     /** 启动卡片类型 */
     fun launchCardType(): CardType = launchCardType
-
-    /** 时钟卡片类型 */
-    fun clockCardType(): CardType = clockCardType
-
-    /** 签到日历卡片类型 */
-    fun checkinCardType(): CardType = checkinCardType
 }
 
 /** 卡片内容的自身交互状态（实时感知拖动/缩放会话） */

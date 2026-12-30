@@ -48,6 +48,9 @@ val LocalHomeVersionActions = staticCompositionLocalOf<HomeVersionActions> {
 val LocalCellTextPrimary = staticCompositionLocalOf { Color(0xFF1B1B1B) }
 val LocalCellTextMuted = staticCompositionLocalOf { Color(0xFF9A9A9A) }
 
+/** 主页可选的本地版本列表：(版本 id, 展示名)，供「今日玩什么转盘」抽取 */
+val LocalHomeVersions = staticCompositionLocalOf<List<Pair<String, String>>> { emptyList() }
+
 data class HomeVersionActions(
     val onLaunch: (String) -> Unit,
     val onOpenVersionSettings: (String) -> Unit
@@ -154,10 +157,13 @@ fun VerseHomeGrid(
     }
 
     // 个性化「主页组件」：开启时补一张对应卡片，关闭时从网格移除并随布局落盘
-    LaunchedEffect(seeded, HomeWidgets.clockEnabled, HomeWidgets.checkinEnabled, state.geometry.columns) {
+    LaunchedEffect(seeded, HomeWidgets.flags, state.geometry.columns) {
         if (!seeded) return@LaunchedEffect
-        syncOptionalCard(state, HomeWidgets.clockEnabled, "system_widget_clock", HomeCards.clockCardType())
-        syncOptionalCard(state, HomeWidgets.checkinEnabled, "system_widget_checkin", HomeCards.checkinCardType())
+        HomeWidget.entries.forEach { widget ->
+            val typeId = widget.cardTypeId ?: return@forEach
+            val type = HomeCards.cardType(typeId) ?: return@forEach
+            syncOptionalCard(state, HomeWidgets.isEnabled(widget), widget.cardId, type)
+        }
     }
 
     // 与版本卡片记录保持同步：记录已删除的版本卡片撤出网格，记录存在而网格缺卡时补齐。
