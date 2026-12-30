@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 DisplayNotch.load()
                 VersePersonalization.load(applicationContext)
+                com.verse.explorer.app.ui.home.HomeWidgets.load(applicationContext)
                 VerseColors.customAccent = SettingsRepository.getThemeAccent()
                     .takeIf { it.isNotEmpty() }
                     ?.let { Color(android.graphics.Color.parseColor("#$it")) }

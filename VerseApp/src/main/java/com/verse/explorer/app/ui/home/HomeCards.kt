@@ -34,6 +34,12 @@ object HomeCards {
     /** 启动卡片的类型 id */
     const val LAUNCH_CARD_TYPE_ID = "launch_card"
 
+    /** 时钟卡片（个性化可选组件） */
+    const val CLOCK_CARD_TYPE_ID = "widget_clock_card"
+
+    /** 签到日历卡片（个性化可选组件） */
+    const val CHECKIN_CARD_TYPE_ID = "widget_checkin_card"
+
     private val versionCardType = CardType(
         typeId = VERSION_CARD_TYPE_ID,
         defaultSpan = IntOffset(10, 6),
@@ -94,9 +100,40 @@ object HomeCards {
         }
     )
 
+    /** 时钟卡片：个性化里开启后加入网格，可拖动/缩放 */
+    private val clockCardType = CardType(
+        typeId = CLOCK_CARD_TYPE_ID,
+        defaultSpan = IntOffset(6, 4),
+        limits = CardLimits(
+            minWidth = 5,
+            minHeight = 3,
+            maxWidth = 12,
+            maxHeight = 8
+        ),
+        content = {
+            ClockCardContent()
+        }
+    )
+
+    /** 签到日历卡片：最小尺寸保证月历与签到按钮放得下 */
+    private val checkinCardType = CardType(
+        typeId = CHECKIN_CARD_TYPE_ID,
+        defaultSpan = IntOffset(10, 7),
+        limits = CardLimits(
+            minWidth = 9,
+            minHeight = 6,
+            maxWidth = 12,
+            maxHeight = 10
+        ),
+        content = {
+            CheckinCardContent()
+        }
+    )
+
     /** 全部用户卡片类型 */
     val userCardTypes: List<CardType> = listOf(
-        versionCardType, accountCardType, currentVersionCardType, launchCardType
+        versionCardType, accountCardType, currentVersionCardType, launchCardType,
+        clockCardType, checkinCardType
     )
 
     /** 版本卡片类型 */
@@ -110,6 +147,12 @@ object HomeCards {
 
     /** 启动卡片类型 */
     fun launchCardType(): CardType = launchCardType
+
+    /** 时钟卡片类型 */
+    fun clockCardType(): CardType = clockCardType
+
+    /** 签到日历卡片类型 */
+    fun checkinCardType(): CardType = checkinCardType
 }
 
 /** 卡片内容的自身交互状态（实时感知拖动/缩放会话） */

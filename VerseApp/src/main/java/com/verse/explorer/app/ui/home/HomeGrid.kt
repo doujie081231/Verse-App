@@ -153,6 +153,13 @@ fun VerseHomeGrid(
         }
     }
 
+    // 个性化「主页组件」：开启时补一张对应卡片，关闭时从网格移除并随布局落盘
+    LaunchedEffect(seeded, HomeWidgets.clockEnabled, HomeWidgets.checkinEnabled, state.geometry.columns) {
+        if (!seeded) return@LaunchedEffect
+        syncOptionalCard(state, HomeWidgets.clockEnabled, "system_widget_clock", HomeCards.clockCardType())
+        syncOptionalCard(state, HomeWidgets.checkinEnabled, "system_widget_checkin", HomeCards.checkinCardType())
+    }
+
     // 与版本卡片记录保持同步：记录已删除的版本卡片撤出网格，记录存在而网格缺卡时补齐。
     // 等首次布局播种完成后再同步，避免记录先到而把新卡片落到左上角（0,0）。
     LaunchedEffect(seeded) {
@@ -217,6 +224,21 @@ private fun ensureSystemCard(state: CardGridState, type: com.verse.explorer.card
     }
 }
 
+/** 同步个性化可选组件卡片：开启则居中补卡，关闭则移除 */
+private fun syncOptionalCard(
+    state: CardGridState,
+    enabled: Boolean,
+    id: String,
+    type: com.verse.explorer.cardgrid.model.CardType
+) {
+    val exists = state.cards.any { it.id == id }
+    if (enabled && !exists) {
+        state.addCard(type, id, newCenteredCardLayout(state, state.geometry.columns, type))
+    } else if (!enabled && exists) {
+        state.removeCard(id)
+    }
+}
+
 /**
  * 固定功能卡片的居中布局：跨度按实际列数自适应（窄屏时退化为整行），
  * 居中偏移不会出现负坐标，避免窄屏首帧把卡片挤到左列。
@@ -257,9 +279,15 @@ private fun systemCardSeeds(columns: Int, visibleRows: Int = 0): List<CardSeed> 
         )
     }
 
-/** 新增版本卡片的默认落位：水平居中，取自上而下的第一个空行，避免落到左上角 (0,0) */
-private fun newVersionCardLayout(state: CardGridState, columns: Int): CardRect {
-    val type = HomeCards.versionCardType()
+/** 新增卡片的默认落位：水平居中，取自上而下的第一个空位，避免落到左上角 (0,0) */
+private fun newVersionCardLayout(state: CardGridState, columns: Int): CardRect =
+    newCenteredCardLayout(state, columns, HomeCards.versionCardType())
+
+private fun newCenteredCardLayout(
+    state: CardGridState,
+    columns: Int,
+    type: com.verse.explorer.cardgrid.model.CardType
+): CardRect {
     val w = type.defaultSpan.x.coerceIn(1, columns)
     val h = type.defaultSpan.y.coerceAtLeast(1)
     val x = ((columns - w) / 2).coerceAtLeast(0)

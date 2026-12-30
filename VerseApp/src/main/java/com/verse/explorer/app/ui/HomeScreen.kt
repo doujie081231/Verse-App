@@ -41,9 +41,11 @@ import com.verse.explorer.app.ui.components.AccountAvatar
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
 import com.verse.explorer.app.ui.components.PcLaunchOverlay
+import com.verse.explorer.app.ui.home.HomeAmbientParticles
 import com.verse.explorer.app.ui.home.HomeGridStore
 import com.verse.explorer.app.ui.home.HomeHubState
 import com.verse.explorer.app.ui.home.HomeVersionActions
+import com.verse.explorer.app.ui.home.HomeWidgets
 import com.verse.explorer.app.ui.home.LocalHomeHub
 import com.verse.explorer.app.ui.home.LocalHomeVersionActions
 import com.verse.explorer.app.ui.home.VerseHomeGrid
@@ -199,6 +201,10 @@ fun HomeScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        // 个性化「主页氛围粒子」：只铺在主页卡片下方的空隙里，不拦截手势
+        if (HomeWidgets.particlesEnabled) {
+            HomeAmbientParticles(modifier = Modifier.fillMaxSize())
+        }
         val hubState = HomeHubState(
             account = selectedAccount,
             currentVersion = selected,
