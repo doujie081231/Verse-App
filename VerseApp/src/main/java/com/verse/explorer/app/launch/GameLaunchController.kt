@@ -69,7 +69,7 @@ sealed interface VulkanGateDialogState {
 /** 用户对 Vulkan 对话框的选择 */
 enum class VulkanGateDecision { IGNORE, DETECT, CONTINUE, CANCEL }
 
-/** 渲染器超出最高支持版本时的确认对话框（对齐 ZL2 的 UnsupportedRenderer 弹窗） */
+/** 渲染器超出最高支持版本时的确认对话框（对齐 参考实现 的 UnsupportedRenderer 弹窗） */
 data class RendererLimitDialogState(
     val rendererName: String,
     val version: String,
@@ -204,7 +204,7 @@ class GameLaunchController(private val context: Context) {
                     val completed = java.util.concurrent.atomic.AtomicInteger(0)
                     val totalLibs = libIssues.size
                     withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        // 对齐 ZL2 批量下载：串行补全 50+ 个小 jar 会让每个文件都等一轮
+                        // 对齐 参考实现 批量下载：串行补全 50+ 个小 jar 会让每个文件都等一轮
                         // 连接/重试，整段拖到数分钟；改为文件级并发，完成后回报进度。
                         val semaphore = kotlinx.coroutines.sync.Semaphore(64)
                         kotlinx.coroutines.coroutineScope {
@@ -220,7 +220,7 @@ class GameLaunchController(private val context: Context) {
                                                 client.download(
                                                     originalUrl = url,
                                                     targetFile = java.io.File(path),
-                                                    // 空白 sha1 不能当哈希用（BMCLAPI/PCL2 清单里是 ""），
+                                                    // 空白 sha1 不能当哈希用（BMCLAPI/BMCLAPI 清单 清单里是 ""），
                                                     // 否则下载完必然判校验失败、删文件、报错
                                                     expectedSha1 = item.expectedSha1?.takeIf { it.isNotBlank() }
                                                 )
@@ -338,16 +338,20 @@ class GameLaunchController(private val context: Context) {
                     putExtra("username", account.username)
                     putExtra("TERRACOTTA_PLAYER", account.username)
                     putExtra("uuid", account.uuid)
-                    putExtra("accessToken", account.accessToken)
+                    putExtra("accessToken", if (account.type.name == "OFFLINE") {
+                        // 离线账号规范：离线账号每次启动用随机 token，userType 用 msa
+                        java.util.UUID.randomUUID().toString().replace("-", "")
+                    } else account.accessToken)
                     putExtra("userType", when (account.type.name) {
                         "MICROSOFT" -> "msa"
+                        "OFFLINE" -> "msa"
                         "MOJANG" -> "mojang"
                         else -> "mojang"
                     })
                     // 外置登录：把验证服务器 API 根透传给启动链，供 authlib-injector 注入
                     val authlibUrl = if (account.type.name == "AUTHLIB") account.serverUrl else null
                     putExtra("authlibServerUrl", authlibUrl)
-                    // 预取 metadata 一起带过去（FCL/HMCL 的做法）：agent 在启动阶段不再联网拉取，
+                    // 预取 metadata 一起带过去（参考实现/HMCL 的做法）：agent 在启动阶段不再联网拉取，
                     // 拉取失败时它会跳过注入、退回 Mojang 端点，玩家看到的就是「外置账号进不去服务器」。
                     // 取不到就不加该参数，退回旧行为，不让启动变脆。
                     if (!authlibUrl.isNullOrBlank()) {
@@ -705,7 +709,7 @@ class GameLaunchController(private val context: Context) {
         }
 
         // ========== 渲染器支持上限确认 ==========
-        // 对齐 ZL2：版本号超过渲染器声明的最高支持版本时先弹窗确认（可坚持使用），
+        // 对齐 参考实现：版本号超过渲染器声明的最高支持版本时先弹窗确认（可坚持使用），
         // 避免用户在 26.3 等超出上限的版本上直接撞上着色器编译失败崩溃。
         if (cachedVersion != null) {
             val resolvedMc = resolveMinecraftVersionForJudgement(cachedVersion.id)

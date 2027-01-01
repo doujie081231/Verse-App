@@ -23,7 +23,7 @@ object RendererConfigSpecs {
             RendererConfigField(
                 id = "enableNoError",
                 title = "忽略着色器错误",
-                description = "驱动编译着色器失败时是否继续运行。默认与 ZL2 一致走「自动」，"
+                description = "驱动编译着色器失败时是否继续运行。默认与 参考实现 一致走「自动」，"
                     + "由驱动按游戏版本自己决定忽略范围；手动全开会让编译失败的着色器被静默吞掉，"
                     + "画面可能出现整片方块不渲染。",
                 kind = ConfigFieldKind.CHOICE,
@@ -50,14 +50,15 @@ object RendererConfigSpecs {
             RendererConfigField(
                 id = "enableANGLE",
                 title = "ANGLE 后端",
-                description = "让驱动把 GLES 调用交给 ANGLE（GLES on Vulkan）执行。"
-                    + "驱动自身的 GLSL 编译器对 26.3 的着色器过于严格时，"
-                    + "走 ANGLE 由它自己翻译成 SPIR-V，可绕开编译失败导致的方块不渲染。"
-                    + "默认与 ZL2 一致：尽量开启（ANGLE 不可用时驱动会自动回退到系统 GLES）。",
+                description = "让驱动把 GLES 调用交给 ANGLE（GLES on Vulkan）执行。默认关闭，"
+                    + "默认关闭：优先走系统 GLES 驱动。"
+                    + "部分 Mali 等驱动上开启后会让 26.3+ 的 fragment shader 编译失败"
+                    + "（S0015: Outputs declared as arrays ... / oit_transmittance 管线加载失败），"
+                    + "遇到方块不渲染或启动崩溃时保持关闭。",
                 // MG 读这个键时按布尔取值，写整数会被判成类型不匹配而走默认值（实测日志里
                 // enableAngle 一直是 false），所以这里用开关而不是四档选择。
                 kind = ConfigFieldKind.SWITCH,
-                defaultValue = true,
+                defaultValue = false,
                 target = ConfigTarget.Json("enableANGLE"),
                 group = "兼容"
             ),

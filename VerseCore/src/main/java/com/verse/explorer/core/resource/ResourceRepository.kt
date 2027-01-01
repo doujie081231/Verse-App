@@ -40,10 +40,17 @@ class ResourceRepository(
         sort: String = "downloads",
         limit: Int = 20,
         offset: Int = 0,
-        source: String = ""
+        source: String = "",
+        categoryCfId: Int? = null
     ): ResourceSearchResult = withContext(Dispatchers.IO) {
         val allHits = mutableListOf<ModrinthSearchHit>()
         var total = 0
+        // 分类映射按统一分类规则：某分类只在单侧存在（如 CurseForge 专有分类）时只搜那一侧；
+        // 未选分类（categories 为空且 categoryCfId=null）时两侧都搜。
+        val hasMrCategory = categories.isNotEmpty()
+        val categorySelected = hasMrCategory || categoryCfId != null
+        val allowCf = !categorySelected || categoryCfId != null
+        val allowMr = !categorySelected || hasMrCategory
         // 旧实现两个源都用 runCatching 吞掉异常，接口挂了就静默返回空列表，
         // 界面显示「搜索 0 项」——用户只会以为真没结果（反馈 9f3404595e05 就是这个现象）
         var cfError: Throwable? = null
@@ -52,7 +59,7 @@ class ResourceRepository(
 
         // 避免 source=全部 时串行等待两个慢源（旧实现先 CF 后 MR，最坏 2 倍超时）。
         coroutineScope {
-            val cfDeferred = if (source.isBlank() || source == "curseforge") {
+            val cfDeferred = if (allowCf && (source.isBlank() || source == "curseforge")) {
                 requested++
                 async {
                     runCatching {
@@ -63,13 +70,14 @@ class ResourceRepository(
                             gameVersion = gameVersions.firstOrNull() ?: "",
                             sort = if (query.isBlank()) "downloads" else sort,
                             limit = limit,
-                            offset = offset
+                            offset = offset,
+                            categoryId = categoryCfId
                         )
                     }
                 }
             } else null
 
-            val mrDeferred = if (projectType != "world" && (source.isBlank() || source == "modrinth")) {
+            val mrDeferred = if (allowMr && projectType != "world" && (source.isBlank() || source == "modrinth")) {
                 requested++
                 async {
                     runCatching {

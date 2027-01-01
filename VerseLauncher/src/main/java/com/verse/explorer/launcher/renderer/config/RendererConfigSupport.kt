@@ -22,7 +22,7 @@ object RendererConfigSupport {
     private const val SFPEW_LIBRARY = "libSimpleFPEWrapper.so"
 
     /** 兼容层默认值由「开」改为「关」的一次性迁移标记 */
-    private const val FLAG_SFPEW_DEFAULT_OFF = "migrated:sfpew-default-off-v1"
+    private const val FLAG_SFPEW_DEFAULT_OFF = "migrated:renderer-defaults-off-v2"
 
     /** 自带固定管线实现的模组：它们和兼容层抢同一批 GL 入口，必须让路 */
     private val FPE_EMULATOR_MOD_IDS = listOf("angelica", "actinium")

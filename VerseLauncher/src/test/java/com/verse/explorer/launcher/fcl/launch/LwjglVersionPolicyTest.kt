@@ -41,11 +41,16 @@ class LwjglVersionPolicyTest {
      * 26.4 于是 ClassNotFoundException: org.lwjgl.sdl.SDL。
      */
     @Test
-    fun lwjgl343Mojang_uses341Stack() {
+    fun lwjgl343Mojang_uses341StackWithUnsafeCore() {
         assertEquals(
-            LwjglVersionPolicy.Selection("3.4.1", useLwjglX = false),
+            LwjglVersionPolicy.Selection("3.4.1", useLwjglX = false, useUnsafeCore = true),
             LwjglVersionPolicy.select("3.4.3-mojang")
         )
+    }
+
+    @Test
+    fun lwjgl341_keepsStandardCore() {
+        assertEquals(false, LwjglVersionPolicy.select("3.4.1").useUnsafeCore)
     }
 
     @Test

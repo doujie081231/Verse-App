@@ -228,7 +228,8 @@ class RendererConfigTest {
 
     /**
      * 真实 MobileGlues 规范的回归测试（上面都用夹具，夹具不跟着产品字段走）：
-     * - enableNoError 默认「自动」，ANGLE 默认「开」，与 ZL2 的 MG 默认一致；
+     * - enableNoError 默认「自动」；ANGLE 默认关闭，默认关闭
+     *   （部分 Mali 驱动上开启 ANGLE 会让 26.3 fragment shader 编译失败 S0015）；
      * - multidrawOrder 必须以数组形态交给驱动——曾写成字符串，
      *   MG 日志会刷 "'[native' is not a backend name"，整张优先表作废。
      */
@@ -238,11 +239,11 @@ class RendererConfigTest {
         val resolved = RendererConfigResolver.resolve(mg)
 
         assertEquals("enableNoError 默认应为自动", 0, resolved["enableNoError"])
-        assertEquals("enableANGLE 默认应为开", true, resolved["enableANGLE"])
+        assertEquals("enableANGLE 默认应为关（默认关闭）", false, resolved["enableANGLE"])
 
         val json = RendererConfigJson.jsonValues(mg, resolved)
         assertTrue("multidrawOrder 必须是数组", json["multidrawOrder"] is List<*>)
-        assertEquals("enableANGLE 写盘必须是布尔", true, json["enableANGLE"])
+        assertEquals("enableANGLE 写盘必须是布尔", false, json["enableANGLE"])
     }
 }
 

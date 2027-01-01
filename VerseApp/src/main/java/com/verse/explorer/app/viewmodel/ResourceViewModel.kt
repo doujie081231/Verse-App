@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.verse.explorer.app.data.ModTranslationMapper
 import com.verse.explorer.core.data.SettingsRepository
+import com.verse.explorer.core.resource.DownloadCategory
 import com.verse.explorer.core.resource.ModrinthSearchHit
 import com.verse.explorer.core.resource.ResourceRepository
 import com.verse.explorer.core.resource.ResourceSearchResult
@@ -24,7 +25,8 @@ data class ResourceUiState(
     // 「全部」= 不筛选（默认，避免默认「自动」把大量兼容模组过滤掉误导新玩家）
     val selectedLoader: String = "全部",
     val selectedVersion: String = "全部",
-    val selectedSource: String = ""  // "" = 全部, "modrinth", "curseforge"
+    val selectedSource: String = "",  // "" = 全部, "modrinth", "curseforge"
+    val selectedCategory: DownloadCategory = DownloadCategory.ALL
 )
 
 class ResourceViewModel(
@@ -136,6 +138,11 @@ class ResourceViewModel(
         search()
     }
 
+    fun setSelectedCategory(category: DownloadCategory) {
+        _uiState.value = _uiState.value.copy(selectedCategory = category)
+        search()
+    }
+
     fun clearError() {
         _uiState.value = _uiState.value.copy(error = null)
     }
@@ -179,15 +186,18 @@ class ResourceViewModel(
             }
         }
 
+        val category = state.selectedCategory
         return repository.search(
             query = effectiveQuery,
             projectType = projectType,
-            loaders = loaders,
+            categories = listOfNotNull(category.mrId),
             gameVersions = gameVersions,
+            loaders = loaders,
             sort = if (effectiveQuery.isEmpty()) "downloads" else "relevance",
             limit = pageSize,
             offset = offset,
-            source = if (projectType == "world") "curseforge" else state.selectedSource
+            source = if (projectType == "world") "curseforge" else state.selectedSource,
+            categoryCfId = category.cfId
         )
     }
 

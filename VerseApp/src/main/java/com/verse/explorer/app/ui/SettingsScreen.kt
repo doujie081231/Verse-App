@@ -1742,9 +1742,16 @@ private fun GameStorageSection() {
             PcButton(
                 text = "切回应用私有目录",
                 onClick = {
-                    com.verse.explorer.core.config.GameConfig.setActiveDirPath(context, null)
+                    // 新装用户的内置默认目录本身就在外部（getDefaultGameDir 会优先外部），
+                    // 只清空 active path 再 getGameDir 会又落回外部，表现为“切了没反应”。
+                    // 这里显式把私有目录写成当前激活目录。
+                    val internal = com.verse.explorer.core.config.GameConfig.getInternalGameDir(context)
+                    runCatching { internal.mkdirs() }
+                    com.verse.explorer.core.config.GameConfig.setActiveDirPath(
+                        context, internal.absolutePath
+                    )
                     currentDir = com.verse.explorer.core.config.GameConfig.getGameDir(context)
-                    message = "已切回内置目录，下次启动游戏生效。"
+                    message = "已切回应用私有目录 ${internal.absolutePath}，下次启动游戏生效。"
                 },
                 variant = PcButtonVariant.OUTLINE
             )

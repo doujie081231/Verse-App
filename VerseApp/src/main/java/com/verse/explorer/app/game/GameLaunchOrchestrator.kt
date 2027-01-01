@@ -4,7 +4,7 @@ import android.graphics.SurfaceTexture
 import android.view.Surface
 import androidx.activity.ComponentActivity
 import com.verse.explorer.app.VerseApplication
-import com.verse.explorer.core.account.LocalSkinServer
+import com.verse.explorer.core.account.LocalYggdrasilServer
 import com.verse.explorer.core.data.SettingsRepository
 import com.verse.explorer.app.domain.model.launch.GameLaunchParams
 import com.verse.explorer.app.ui.VerseLogger
@@ -59,6 +59,8 @@ class GameLaunchOrchestrator(
         private set
 
     private var launchParams: GameLaunchParams? = null
+    /** 本次启动实际注入 authlib-injector 的服务器地址（外置登录服务器或离线本地 Yggdrasil 根） */
+    private var launchAuthlibServerUrl: String? = null
     private var currentGameDir: File? = null
     private var currentVersionId: String? = null
     private var hasLaunched = false
@@ -303,7 +305,7 @@ class GameLaunchOrchestrator(
     /**
      * Surface 被销毁但游戏继续跑（旋转/切前后台）。
      *
-     * 与 FCL JVMActivity.onSurfaceTextureDestroyed 一致：只标记 surfaceDestroyed，
+     * 与 参考实现 JVMActivity.onSurfaceTextureDestroyed 一致：只标记 surfaceDestroyed，
      * 不调用 stopGame —— 之前这里直接杀 JVM，用户一翻转手机就「崩溃」。
      */
     fun onSurfaceLost() {
@@ -447,7 +449,7 @@ class GameLaunchOrchestrator(
         val repository = DefaultGameRepository(gameDir)
         repository.setRunDirectoryIsolated(verSettings.usesGlobal || verSettings.isolateGameDir)
         repository.refreshVersions()
-        // 对齐 FCL 启动链：模板生成必须早于 injectOnboardingSkip（后者会创建 options.txt）
+        // 对齐 参考实现 启动链：模板生成必须早于 injectOnboardingSkip（后者会创建 options.txt）
         optionsInjector.ensureFclOptions(repository, fclVersion)
         optionsInjector.injectOnboardingSkip(repository, params.versionId)
         optionsInjector.injectGameLanguage(repository, fclVersion)
@@ -539,7 +541,7 @@ class GameLaunchOrchestrator(
             // （VulkanCheckManager.needsVulkanShim）。以前只在 Vulkan 渲染器时评估，
             // MobileGlues/OpenGL 的设备永远拿到 shim=0，驱动缺 divisor/fillModeNonSolid 时
             // 就会拿到缺扩展的系统加载器 → 调用未实现入口 → SIGSEGV(pc=0)/退出码 6。
-            // FCL 对 26.2+ 一律先做这一步能力评估（它还会据此拦截不支持 26.3 的机器）。
+            // 参考实现 对 26.2+ 一律先做这一步能力评估（它还会据此拦截不支持 26.3 的机器）。
             runCatching {
                 if (com.verse.explorer.app.device.VulkanCheckManager.hasVulkanBackend(versionMc)) {
                     // Turnip（freedreno）只实现 Qualcomm Adreno（versesdl 的探测也是按
@@ -577,7 +579,7 @@ class GameLaunchOrchestrator(
                         // NEED_CHECK 并把 shim 门控留在安全侧（关闭）。以前这里直接照常启动，
                         // 于是系统驱动缺 VK_EXT_vertex_attribute_divisor 的机器（只报了 KHR 新名）
                         // 拿不到 vkshim 合成的扩展 → RenderPearl 报 "Device missing capabilities" → 进不去。
-                        // ZL2 的 checkVulkanThenLaunch 在这种情况下会现场跑一次检测，这里对齐。
+                        // 参考实现 的 checkVulkanThenLaunch 在这种情况下会现场跑一次检测，这里对齐。
                         var caps: com.verse.explorer.app.device.VulkanCapabilities? = null
                         if (ensure == com.verse.explorer.app.device.VulkanEnsureResult.NEED_CHECK) {
                             caps = com.verse.explorer.app.device.VulkanCheckManager.check(
@@ -597,7 +599,7 @@ class GameLaunchOrchestrator(
                                 "（版本=${fclVersion.id}/${versionMc}, turnip=$useTurnip, 结论=$ensure）", TAG
                         )
 
-                        // 能力不足时把缺失项列出来，让用户自己决定是否继续（对齐 ZL2 的
+                        // 能力不足时把缺失项列出来，让用户自己决定是否继续（对齐 参考实现 的
                         // decideVulkanLaunch：不擅自拦，也不静默启动后进游戏闪退）
                         if (ensure == com.verse.explorer.app.device.VulkanEnsureResult.UNSUPPORTED) {
                             val support = caps?.supportFor(versionMc)
@@ -763,7 +765,7 @@ class GameLaunchOrchestrator(
      * 避免用户装了不生效/进游戏即崩还不知道原因。
      */
     /**
-     * 文案与 FCL 的 R.string.vulkan_check_launch_warning 一致：列出缺失依赖，默认允许继续。
+     * 文案与 参考实现 的 R.string.vulkan_check_launch_warning 一致：列出缺失依赖，默认允许继续。
      */
     private suspend fun askContinueWithoutVulkan(missing: String): Boolean = withContext(Dispatchers.Main) {
         kotlinx.coroutines.suspendCancellableCoroutine { cont ->
@@ -831,8 +833,10 @@ class GameLaunchOrchestrator(
     }
 
     private suspend fun createAuthInfo(params: GameLaunchParams): AuthInfo {
-        // 外置登录：把验证服务器返回的 textures 属性一并交给游戏（--userProperties），
-        // 否则客户端拿不到角色皮肤，只能显示默认皮肤
+        // 外置登录：把验证服务器返回的 textures 属性一并交给游戏（--userProperties）。
+        // 离线账号：起本地 Yggdrasil + authlib-injector，
+        // 不再依赖 26.x 已失效的 --userProperties 皮肤注入。
+        var localYggdrasilUrl: String? = null
         val userProperties = if (!params.authlibServerUrl.isNullOrEmpty()) {
             val textures = runCatching {
                 VerseApplication.authlibAuthenticator
@@ -840,34 +844,34 @@ class GameLaunchOrchestrator(
             }.getOrNull()
             if (textures.isNullOrEmpty()) "{}" else """{"textures":["$textures"]}"""
         } else {
-            // 离线账号没有服务端身份，但玩家在启动器里选过的皮肤不能白选：
-            // 把本地 PNG 通过 127.0.0.1 的临时服务暴露成 URL，再按 authlib 的 textures 结构塞进
-            // --userProperties，游戏就会去拉这张图。只影响客户端自己看到的皮肤，联机时别人看到的仍由服务器决定。
-            runCatching<String?> {
+            runCatching {
+                val targetUuid = params.uuid.replace("-", "")
                 val account = VerseApplication.accountManager.accounts.value
-                    .firstOrNull { it.uuid.equals(params.uuid, ignoreCase = true) }
+                    .firstOrNull { it.uuid.replace("-", "").equals(targetUuid, ignoreCase = true) }
                 val skinFile = account?.skinFile
-                if (account == null || skinFile.isNullOrBlank()) {
-                    null
-                } else {
+                if (account != null && account.type.name == "OFFLINE" && !skinFile.isNullOrBlank()) {
                     // skinFile 存的是文件名（custom_xxx.png），实际文件在 filesDir/skins 下
                     val file = java.io.File(
                         java.io.File(VerseApplication.instance.filesDir, "skins"), skinFile
                     )
-                    LocalSkinServer.publish(
-                        account.uuid.ifBlank { account.username }, file
-                    )?.let { url ->
-                        val value = LocalSkinServer.buildTexturesValue(
-                            uuid = account.uuid.replace("-", ""),
-                            name = account.username,
-                            url = url,
-                            slim = account.skinModel.equals("slim", ignoreCase = true)
-                        )
-                        """{"textures":["$value"]}"""
-                    }
+                    LocalYggdrasilServer.publish(
+                        uuid = account.uuid.ifBlank { account.username },
+                        name = account.username,
+                        skinFile = file,
+                        slim = account.skinModel.equals("slim", ignoreCase = true)
+                    )
+                } else {
+                    null
                 }
-            }.getOrNull() ?: "{}"
+            }.getOrNull()?.also { localYggdrasilUrl = it }
+            "{}"
         }
+        launchAuthlibServerUrl = params.authlibServerUrl?.takeIf { it.isNotBlank() } ?: localYggdrasilUrl
+        VerseLogger.info(
+            "AuthInfo: authlib=${launchAuthlibServerUrl ?: "无"} (${if (localYggdrasilUrl != null) "离线本地皮肤服务" else "外置/无皮肤"}), " +
+                "userType=${params.userType}",
+            TAG
+        )
         return AuthInfo(
             params.username,
             parseUuid(params.uuid),
@@ -927,8 +931,12 @@ class GameLaunchOrchestrator(
             .setGameArguments(verSettings.minecraftArgs.split(" ").filter { it.isNotBlank() })
             .setServerIp(verSettings.serverIp)
             .setDebugLog(debugLog)
-            .setAuthlibServerUrl(params.authlibServerUrl)
-            .setAuthlibPrefetchedMeta(params.authlibPrefetchedMeta)
+            .setAuthlibServerUrl(launchAuthlibServerUrl)
+            .setAuthlibPrefetchedMeta(
+                if (launchAuthlibServerUrl != null && launchAuthlibServerUrl == params.authlibServerUrl) {
+                    params.authlibPrefetchedMeta
+                } else null
+            )
             .create()
     }
 

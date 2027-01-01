@@ -16,6 +16,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -305,7 +307,13 @@ fun AccountsScreen(
             shape = RoundedCornerShape(12.dp),
             title = { Text("选择角色", fontWeight = FontWeight.Bold) },
             text = {
-                Column {
+                // 角色多时（皮肤站常见 3+ 个角色）AlertDialog 的 text 区域高度有限，
+                // 不加滚动会被裁掉且滑不动（反馈：只显示前两个角色）
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     Text(
                         "该账号有多个角色，请选择一个继续登录。",
                         fontSize = 12.sp,

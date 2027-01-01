@@ -73,6 +73,8 @@ public class DefaultLauncher extends Launcher {
     // >=3.4.1 用 3.4.1 栈（SDL 链），<3.4.1 用 3.3.3 栈。对应 assets/app_runtime/lwjgl/<version>/
     private String lwjglVersion = "3.3.3";
     private boolean useLwjglX = false;
+    // 26.4+：用 lwjgl-3.4.1-unsafe.jar 替换 3.4.1 套装的 lwjgl.jar（同版本，去掉 Java25 FFM 内存访问）
+    private boolean useUnsafeCore = false;
 
     public DefaultLauncher(Context context, GameRepository repository, Version version, AuthInfo authInfo, LaunchOptions options) {
         super(context, repository, version, authInfo, options);
@@ -141,6 +143,7 @@ public class DefaultLauncher extends Launcher {
         if (selection.getUseLwjglX()) {
             this.useLwjglX = true;
         }
+        this.useUnsafeCore = selection.getUseUnsafeCore();
         this.lwjglVersion = selection.getVersion();
     }
 
@@ -577,10 +580,28 @@ public class DefaultLauncher extends Launcher {
     private void replaceLwjglWithLocal(Set<String> classpath) {
         File lwjglDir = new File(getLwjglDir());
         if (!lwjglDir.isDirectory()) return;
-        File[] localLwjglJars = lwjglDir.listFiles(
+        File[] allLocalJars = lwjglDir.listFiles(
                 (dir, name) -> name.endsWith(".jar") && new File(dir, name).length() > 0
         );
-        if (localLwjglJars == null || localLwjglJars.length == 0) return;
+        if (allLocalJars == null || allLocalJars.length == 0) return;
+        // 26.4+ 用随包携带的官方 lwjgl-3.4.1-unsafe.jar 替换标准 lwjgl.jar：
+        // 标准 3.4.1 在 Java 25 下走 FFM 内存访问，未对齐写入会抛 alignment 异常（反馈 9f7a），
+        // unsafe 变体移除 FFM、走 sun.misc.Unsafe，与 26.4 对 3.4.3 的修复语义一致且同版本兼容 natives。
+        File unsafeCore = new File(lwjglDir, "lwjgl-3.4.1-unsafe.jar");
+        boolean hasUnsafeCore = unsafeCore.isFile() && unsafeCore.length() > 0;
+        java.util.List<File> localJars = new java.util.ArrayList<>();
+        for (File jar : allLocalJars) {
+            boolean isUnsafe = jar.getName().equals("lwjgl-3.4.1-unsafe.jar");
+            boolean isBaseCore = jar.getName().equals("lwjgl.jar");
+            if (useUnsafeCore && hasUnsafeCore) {
+                if (isBaseCore) continue;
+            } else if (isUnsafe) {
+                continue;
+            }
+            localJars.add(jar);
+        }
+        File[] localLwjglJars = localJars.toArray(new File[0]);
+        if (localLwjglJars.length == 0) return;
         // 现代加载器（Forge/NeoForge 1.20.5+ / 26.x，mainClass 为 *bootstrap*）会把整个
         // classpath 当作模块路径解析：lwjgl-lwjglx.jar（LWJGL2 兼容层，模块 org.lwjgl.lwjglx）
         // 与 lwjgl-*-merged.jar（模块 org.lwjgl）都导出 org.lwjgl 包 → 分包冲突
@@ -659,6 +680,7 @@ public class DefaultLauncher extends Launcher {
         diag("launch() begin");
         diag("lwjgl stack=" + lwjglVersion + " (dir=" + getLwjglDir() + ", exists="
                 + new java.io.File(getLwjglDir()).isDirectory() + ", useLwjglX=" + useLwjglX
+                + ", unsafeCore=" + useUnsafeCore
                 + ", shaderc=" + describeShaderc() + ")");
         Log.i("DefaultLauncher", "[launch-step] generateCommandLine ...");
         final CommandBuilder command = generateCommandLine();

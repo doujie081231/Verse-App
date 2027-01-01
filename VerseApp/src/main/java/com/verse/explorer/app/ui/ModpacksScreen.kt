@@ -68,10 +68,21 @@ fun ModpacksScreen(
 
             // 搜索与筛选合并为单行；点开筛选时选项列表内联展开把底部顶下去
             // 筛选栏上移贴顶，start 缩进避开左上角悬浮导航钮，给列表腾出更多展示空间
+            // 分类筛选：映射表与现有整合包分类映射表一致（CurseForge + Modrinth 统一条目）
+            val categories = com.verse.explorer.core.resource.DownloadCategory.MODPACK
             PcCompactFilterBar(
                 selects = listOf(
                     PcFilterSelect(uiState.selectedLoader, loaders.map { it to it }) { viewModel.setSelectedLoader(it) },
                     PcFilterSelect(uiState.selectedVersion, versions.map { it to it }) { viewModel.setSelectedVersion(it) },
+                    PcFilterSelect(
+                        uiState.selectedCategory.label,
+                        categories.map { it.label to it.label }
+                    ) { label ->
+                        viewModel.setSelectedCategory(
+                            categories.firstOrNull { it.label == label }
+                                ?: com.verse.explorer.core.resource.DownloadCategory.ALL
+                        )
+                    },
                     PcFilterSelect(uiState.selectedSource, listOf("" to "全部", "modrinth" to "Modrinth", "curseforge" to "CurseForge")) { viewModel.setSelectedSource(it) }
                 ),
                 modifier = Modifier.fillMaxWidth().navButtonAvoid()

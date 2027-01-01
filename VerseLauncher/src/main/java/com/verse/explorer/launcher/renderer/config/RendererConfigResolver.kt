@@ -84,7 +84,7 @@ object RendererConfigResolver {
      * （典型表现：升级后兼容层仍然挂着，图形库被换成兼容层，26.3 起直接建不起后端）。
      * 升级时清掉，用户真需要就在界面上重新打开。
      */
-    val LEGACY_DEFAULT_ON_KEYS = listOf("sfpewLayer")
+    val LEGACY_DEFAULT_ON_KEYS = listOf("sfpewLayer", "enableANGLE")
 
     /**
      * 丢弃"旧默认值"留下的键：只清 `true`，`false` 与其它字段原样保留。

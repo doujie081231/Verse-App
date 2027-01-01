@@ -139,7 +139,8 @@ object CurseForgeApi {
         gameVersion: String = "",
         sort: String = "downloads",
         limit: Int = 20,
-        offset: Int = 0
+        offset: Int = 0,
+        categoryId: Int? = null
     ): ResourceSearchResult = withContext(Dispatchers.IO) {
         val classId = classIdForType(projectType) ?: return@withContext ResourceSearchResult()
 
@@ -148,6 +149,7 @@ object CurseForgeApi {
         //   [&searchFilter][&index][&sortField]
         val sb = StringBuilder("/mods/search?gameId=432&sortOrder=desc&pageSize=$limit")
         sb.append("&classId=$classId")
+        if (categoryId != null) sb.append("&categoryId=$categoryId")
         if (query.isNotBlank()) {
             sb.append("&searchFilter=${java.net.URLEncoder.encode(query, "UTF-8")}")
         }

@@ -119,6 +119,9 @@ object GameConfig {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(DIR_PREFS, Context.MODE_PRIVATE)
 
+    /** 应用私有游戏目录（老版本默认位置，文件管理器不可见） */
+    fun getInternalGameDir(context: Context): File = File(context.filesDir, GAME_DIR_NAME)
+
     fun getExternalGameDir(context: Context): File {
         val externalBase = context.getExternalFilesDir(null)
         if (externalBase != null) {
